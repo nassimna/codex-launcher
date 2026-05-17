@@ -5,6 +5,7 @@ APP_NAME="openai-codex-linux"
 APP_VERSION="1.2.1"
 APP_DISPLAY_NAME="OpenAI Codex"
 DMG_URL="${DMG_URL:-https://persistent.oaistatic.com/codex-app-prod/Codex.dmg}"
+APPCAST_URL="${APPCAST_URL:-https://persistent.oaistatic.com/codex-app-prod/appcast.xml}"
 DOWNLOAD_DIR="${DOWNLOAD_DIR:-${XDG_DOWNLOAD_DIR:-$HOME/Downloads}/$APP_NAME}"
 DMG_PATH="${DMG_PATH:-$DOWNLOAD_DIR/Codex.dmg}"
 ROOT_DIR="${ROOT_APP_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/$APP_NAME}"
@@ -465,10 +466,24 @@ find_and_extract_asar() {
   log "Extracting Codex.dmg"
   rm -rf "$DMG_EXTRACT_DIR" "$APP_ASAR_DIR"
   mkdir -p "$DMG_EXTRACT_DIR"
-  "$DMG_EXTRACT_BIN" x -y -aoa "$DMG_PATH" -o"$DMG_EXTRACT_DIR"
-
   local app_asar
-  app_asar="$(find "$DMG_EXTRACT_DIR" -type f -name app.asar -print | head -n 1 || true)"
+  if [[ "$DMG_PATH" == *.zip ]]; then
+    local resource_dir unpacked_src
+    resource_dir="$DMG_EXTRACT_DIR/resources"
+    mkdir -p "$resource_dir"
+    unzip -p "$DMG_PATH" 'Codex.app/Contents/Resources/app.asar' > "$resource_dir/app.asar"
+    unzip -q "$DMG_PATH" 'Codex.app/Contents/Resources/app.asar.unpacked/*' -d "$DMG_EXTRACT_DIR"
+    unpacked_src="$DMG_EXTRACT_DIR/Codex.app/Contents/Resources/app.asar.unpacked"
+    if [ -d "$unpacked_src" ]; then
+      mkdir -p "$resource_dir/app.asar.unpacked"
+      cp -a "$unpacked_src/." "$resource_dir/app.asar.unpacked/"
+    fi
+    app_asar="$resource_dir/app.asar"
+  else
+    "$DMG_EXTRACT_BIN" x -y -aoa "$DMG_PATH" -o"$DMG_EXTRACT_DIR"
+    app_asar="$(find "$DMG_EXTRACT_DIR" -type f -name app.asar -print | head -n 1 || true)"
+  fi
+
   if [ -z "$app_asar" ]; then
     fail "Could not locate app.asar inside DMG"
   fi
@@ -476,6 +491,17 @@ find_and_extract_asar() {
   mkdir -p "$APP_ASAR_DIR"
   node "$TOOLS_DIR/node_modules/asar/bin/asar.js" extract "$app_asar" "$APP_ASAR_DIR"
   echo "$current_sig" > "$DMG_SIGNATURE_FILE"
+}
+
+resolve_latest_archive_url() {
+  local appcast archive_url
+  appcast="$(curl -fsSL --connect-timeout 3 --max-time 6 "$APPCAST_URL" 2>/dev/null || true)"
+  archive_url="$(printf '%s\n' "$appcast" | sed -n 's#.*<enclosure[^>]*url="\([^"]\+\)".*#\1#p' | head -n 1)"
+  if [ -n "$archive_url" ]; then
+    echo "$archive_url"
+    return
+  fi
+  echo "$DMG_URL"
 }
 
 patch_main_js_linux_open_target() {
@@ -516,6 +542,196 @@ function applyRegexReplacement(name, re, replacement) {
   applied.push(name);
   return true;
 }
+
+applyReplacement(
+  "current-editor-factory-linux-support",
+  'function i6({id:e,label:t,icon:n,darwinDetect:r,win32Detect:i,darwinEnv:a,darwinArgs:o}){return{id:e,platforms:{darwin:r?{label:t,icon:n,kind:`editor`,detect:r,env:a,args:o??e6}:void 0,win32:i?{label:t,icon:n,kind:`editor`,detect:i,args:e6}:void 0}}}',
+  'function i6({id:e,label:t,icon:n,darwinDetect:r,win32Detect:i,linuxDetect:l,darwinEnv:a,darwinArgs:o,linuxEnv:s,linuxArgs:c,linuxOpen:u}){return{id:e,platforms:{darwin:r?{label:t,icon:n,kind:`editor`,detect:r,env:a,args:o??e6}:void 0,win32:i?{label:t,icon:n,kind:`editor`,detect:i,args:e6}:void 0,linux:l?{label:t,icon:n,kind:`editor`,detect:l,env:s,args:c??e6,open:u}:void 0}}}'
+);
+
+applyReplacement(
+  "current-vscode-linux-target",
+  'const W8=i6({id:`vscode`,label:`VS Code`,icon:`apps/vscode.png`,darwinDetect:()=>Z3([`/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code`,`/Applications/Code.app/Contents/Resources/app/bin/code`]),win32Detect:G8});',
+  'const W8=i6({id:`vscode`,label:`VS Code`,icon:`apps/vscode.png`,darwinDetect:()=>Z3([`/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code`,`/Applications/Code.app/Contents/Resources/app/bin/code`]),win32Detect:G8,linuxDetect:__codexVSCodeLinuxDetect,linuxArgs:__codexVSCodeLinuxArgs,linuxOpen:__codexVSCodeLinuxOpen});'
+);
+
+applyReplacement(
+  "current-vscode-insiders-linux-target",
+  'const K8=i6({id:`vscodeInsiders`,label:`VS Code Insiders`,icon:`apps/vscode-insiders.png`,darwinDetect:()=>Z3([`/Applications/Visual Studio Code - Insiders.app/Contents/Resources/app/bin/code`,`/Applications/Code - Insiders.app/Contents/Resources/app/bin/code`]),win32Detect:q8});',
+  'const K8=i6({id:`vscodeInsiders`,label:`VS Code Insiders`,icon:`apps/vscode-insiders.png`,darwinDetect:()=>Z3([`/Applications/Visual Studio Code - Insiders.app/Contents/Resources/app/bin/code`,`/Applications/Code - Insiders.app/Contents/Resources/app/bin/code`]),win32Detect:q8,linuxDetect:__codexVSCodeInsidersLinuxDetect,linuxArgs:__codexVSCodeLinuxArgs,linuxOpen:__codexVSCodeLinuxOpen});'
+);
+
+if (!source.includes('function __codexVSCodeLinuxDetect()')) {
+  applyReplacement(
+    "current-vscode-linux-helper-inject",
+    'function q8(){return k6({pathCommand:m6(`code-insiders`),executableName:`Code - Insiders.exe`,installDirName:`Microsoft VS Code Insiders`})}',
+    'function q8(){return k6({pathCommand:m6(`code-insiders`),executableName:`Code - Insiders.exe`,installDirName:`Microsoft VS Code Insiders`})}function __codexVSCodeLinuxDetect(){const e=process.env.CODEX_VSCODE_PATH?.trim();if(e&&(0,f.existsSync)(e))return e;const t=[m6(`code`),m6(`codium`),`/usr/bin/code`,`/usr/local/bin/code`,`/usr/share/code/bin/code`,`/opt/visual-studio-code/bin/code`,`/usr/bin/codium`,`/usr/local/bin/codium`,`/usr/share/codium/bin/codium`,`/opt/visual-studio-codium/bin/codium`,`/snap/bin/code`,`/snap/bin/codium`,`${process.env.HOME??""}/.local/bin/code`,`${process.env.HOME??""}/.local/bin/codium`,`${process.env.HOME??""}/.local/share/flatpak/exports/bin/com.visualstudio.code`,`${process.env.HOME??""}/.local/share/flatpak/exports/bin/com.vscodium.codium`,`/var/lib/flatpak/exports/bin/com.visualstudio.code`,`/var/lib/flatpak/exports/bin/com.vscodium.codium`].filter(Boolean);for(const n of t)if((0,f.existsSync)(n))return n;return null}function __codexVSCodeInsidersLinuxDetect(){const e=process.env.CODEX_VSCODE_INSIDERS_PATH?.trim();if(e&&(0,f.existsSync)(e))return e;const t=[m6(`code-insiders`),m6(`codium-insiders`),`/usr/bin/code-insiders`,`/usr/local/bin/code-insiders`,`/snap/bin/code-insiders`,`${process.env.HOME??""}/.local/bin/code-insiders`,`${process.env.HOME??""}/.local/share/flatpak/exports/bin/com.visualstudio.code-insiders`,`/var/lib/flatpak/exports/bin/com.visualstudio.code-insiders`].filter(Boolean);for(const n of t)if((0,f.existsSync)(n))return n;return null}function __codexVSCodeLinuxArgs(e,t){return t?[`--goto`,`${e}:${t.line}:${t.column}`]:[e]}async function __codexVSCodeLinuxOpen({command:e,path:t,location:n}){const r=__codexVSCodeLinuxArgs(t,n);try{await v6(e,r)}catch{await v6(e,[t])}}'
+  );
+}
+
+applyReplacement(
+  "current-file-manager-linux-target",
+  'const n8=r6({id:`fileManager`,label:`Finder`,icon:`apps/finder.png`,kind:`fileManager`,darwin:{detect:()=>`open`,args:e=>g6(e)},win32:{label:`File Explorer`,icon:`apps/file-explorer.png`,detect:r8,args:e=>g6(e),open:async({path:e})=>i8(e)}});',
+  'const n8=r6({id:`fileManager`,label:`Finder`,icon:`apps/finder.png`,kind:`fileManager`,darwin:{detect:()=>`open`,args:e=>g6(e)},win32:{label:`File Explorer`,icon:`apps/file-explorer.png`,detect:r8,args:e=>g6(e),open:async({path:e})=>i8(e)},linux:{label:`File Manager`,icon:`apps/file-explorer.png`,detect:__codexFileManagerLinuxDetect,args:e=>__codexFileManagerLinuxArgs(e)}});'
+);
+
+if (!source.includes('function __codexFileManagerLinuxDetect()')) {
+  applyReplacement(
+    "current-file-manager-linux-helper-inject",
+    'function a8(e){let t=e;for(;;){if((0,f.existsSync)(t))return t;let e=(0,p.dirname)(t);if(e===t)return null;t=e}}',
+    'function a8(e){let t=e;for(;;){if((0,f.existsSync)(t))return t;let e=(0,p.dirname)(t);if(e===t)return null;t=e}}function __codexFileManagerLinuxDetect(){return process.platform===`linux`?`xdg-open`:null}function __codexFileManagerLinuxArgs(e){const t=a8(e)??e;try{return[(0,f.existsSync)(t)&&(0,f.statSync)(t).isDirectory()?t:(0,p.dirname)(t)]}catch{return[(0,p.dirname)(t)]}}'
+  );
+}
+
+applyReplacement(
+  "current-993-editor-factory-linux-support",
+  'function Mt({id:r,label:e,icon:t,darwinDetect:i,win32Detect:n,darwinEnv:o,darwinArgs:s}){return{id:r,platforms:{darwin:i?{label:e,icon:t,kind:"editor",detect:i,env:o,args:s??bo}:void 0,win32:n?{label:e,icon:t,kind:"editor",detect:n,args:bo}:void 0}}}',
+  'function Mt({id:r,label:e,icon:t,darwinDetect:i,win32Detect:n,linuxDetect:a,darwinEnv:o,darwinArgs:s,linuxEnv:c,linuxArgs:l,linuxOpen:u}){return{id:r,platforms:{darwin:i?{label:e,icon:t,kind:"editor",detect:i,env:o,args:s??bo}:void 0,win32:n?{label:e,icon:t,kind:"editor",detect:n,args:bo}:void 0,linux:a?{label:e,icon:t,kind:"editor",detect:a,env:c,args:l??bo,open:u}:void 0}}}'
+);
+
+applyReplacement(
+  "current-993-vscode-linux-target",
+  'const V_=Mt({id:"vscode",label:"VS Code",icon:"apps/vscode.png",darwinDetect:()=>ue(["/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code","/Applications/Code.app/Contents/Resources/app/bin/code"]),win32Detect:Z_});',
+  'const V_=Mt({id:"vscode",label:"VS Code",icon:"apps/vscode.png",darwinDetect:()=>ue(["/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code","/Applications/Code.app/Contents/Resources/app/bin/code"]),win32Detect:Z_,linuxDetect:__codexVSCodeLinuxDetect,linuxArgs:__codexVSCodeLinuxArgs,linuxOpen:__codexVSCodeLinuxOpen});'
+);
+
+applyReplacement(
+  "current-993-vscode-insiders-linux-target",
+  'const K_=Mt({id:"vscodeInsiders",label:"VS Code Insiders",icon:"apps/vscode-insiders.png",darwinDetect:()=>ue(["/Applications/Visual Studio Code - Insiders.app/Contents/Resources/app/bin/code","/Applications/Code - Insiders.app/Contents/Resources/app/bin/code"]),win32Detect:J_});',
+  'const K_=Mt({id:"vscodeInsiders",label:"VS Code Insiders",icon:"apps/vscode-insiders.png",darwinDetect:()=>ue(["/Applications/Visual Studio Code - Insiders.app/Contents/Resources/app/bin/code","/Applications/Code - Insiders.app/Contents/Resources/app/bin/code"]),win32Detect:J_,linuxDetect:__codexVSCodeInsidersLinuxDetect,linuxArgs:__codexVSCodeLinuxArgs,linuxOpen:__codexVSCodeLinuxOpen});'
+);
+
+if (!source.includes('function __codexVSCodeLinuxDetect()')) {
+  applyReplacement(
+    "current-993-vscode-linux-helper-inject",
+    'function J_(){return Ip({pathCommand:H("code-insiders"),executableName:"Code - Insiders.exe",installDirName:"Microsoft VS Code Insiders"})}',
+    'function J_(){return Ip({pathCommand:H("code-insiders"),executableName:"Code - Insiders.exe",installDirName:"Microsoft VS Code Insiders"})}function __codexVSCodeLinuxDetect(){const r=process.env.CODEX_VSCODE_PATH?.trim();if(r&&k.existsSync(r))return r;const e=[H("code"),H("codium"),"/usr/bin/code","/usr/local/bin/code","/usr/share/code/bin/code","/opt/visual-studio-code/bin/code","/usr/bin/codium","/usr/local/bin/codium","/usr/share/codium/bin/codium","/opt/visual-studio-codium/bin/codium","/snap/bin/code","/snap/bin/codium",`${process.env.HOME??""}/.local/bin/code`,`${process.env.HOME??""}/.local/bin/codium`,`${process.env.HOME??""}/.local/share/flatpak/exports/bin/com.visualstudio.code`,`${process.env.HOME??""}/.local/share/flatpak/exports/bin/com.vscodium.codium`,"/var/lib/flatpak/exports/bin/com.visualstudio.code","/var/lib/flatpak/exports/bin/com.vscodium.codium"].filter(Boolean);for(const t of e)if(k.existsSync(t))return t;return null}function __codexVSCodeInsidersLinuxDetect(){const r=process.env.CODEX_VSCODE_INSIDERS_PATH?.trim();if(r&&k.existsSync(r))return r;const e=[H("code-insiders"),H("codium-insiders"),"/usr/bin/code-insiders","/usr/local/bin/code-insiders","/snap/bin/code-insiders",`${process.env.HOME??""}/.local/bin/code-insiders`,`${process.env.HOME??""}/.local/share/flatpak/exports/bin/com.visualstudio.code-insiders`,"/var/lib/flatpak/exports/bin/com.visualstudio.code-insiders"].filter(Boolean);for(const t of e)if(k.existsSync(t))return t;return null}function __codexVSCodeLinuxArgs(r,e){return Tt(r,e)}async function __codexVSCodeLinuxOpen({command:r,path:e,location:t}){const i=__codexVSCodeLinuxArgs(e,t);try{await De(r,i)}catch{await De(r,[e])}}'
+  );
+}
+
+applyReplacement(
+  "current-993-file-manager-linux-target",
+  'const l_=Ze({id:"fileManager",label:"Finder",icon:"apps/finder.png",kind:"fileManager",darwin:{detect:()=>"open",args:r=>Qc(r)},win32:{label:"File Explorer",icon:"apps/file-explorer.png",detect:u_,args:r=>Qc(r),open:async({path:r})=>d_(r)}});',
+  'const l_=Ze({id:"fileManager",label:"Finder",icon:"apps/finder.png",kind:"fileManager",darwin:{detect:()=>"open",args:r=>Qc(r)},win32:{label:"File Explorer",icon:"apps/file-explorer.png",detect:u_,args:r=>Qc(r),open:async({path:r})=>d_(r)},linux:{label:"File Manager",icon:"apps/file-explorer.png",detect:__codexFileManagerLinuxDetect,args:r=>__codexFileManagerLinuxArgs(r)}});'
+);
+
+if (!source.includes('function __codexFileManagerLinuxDetect()')) {
+  applyReplacement(
+    "current-993-file-manager-linux-helper-inject",
+    'function p_(r){let e=r;for(;;){if(k.existsSync(e))return e;const t=y.dirname(e);if(t===e)return null;e=t}}',
+    'function p_(r){let e=r;for(;;){if(k.existsSync(e))return e;const t=y.dirname(e);if(t===e)return null;e=t}}function __codexFileManagerLinuxDetect(){return process.platform==="linux"?"xdg-open":null}function __codexFileManagerLinuxArgs(r){const e=p_(r)??r;try{return[k.existsSync(e)&&k.statSync(e).isDirectory()?e:y.dirname(e)]}catch{return[y.dirname(e)]}}'
+  );
+}
+
+applyReplacement(
+  "current-hidden-editor-factory-linux-support",
+  'function Ml({id:e,label:t,icon:n,darwinDetect:r,win32Detect:i,darwinEnv:a,darwinArgs:o,hidden:s}){return{id:e,platforms:{darwin:r?{label:t,icon:n,kind:`editor`,hidden:s,detect:r,env:a,args:o??Nl,supportsSsh:!0}:void 0,win32:i?{label:t,icon:n,kind:`editor`,hidden:s,detect:i,args:Nl,supportsSsh:!0}:void 0}}}',
+  'function Ml({id:e,label:t,icon:n,darwinDetect:r,win32Detect:i,linuxDetect:c,darwinEnv:a,darwinArgs:o,linuxEnv:l,linuxArgs:u,linuxOpen:d,hidden:s}){return{id:e,platforms:{darwin:r?{label:t,icon:n,kind:`editor`,hidden:s,detect:r,env:a,args:o??Nl,supportsSsh:!0}:void 0,win32:i?{label:t,icon:n,kind:`editor`,hidden:s,detect:i,args:Nl,supportsSsh:!0}:void 0,linux:c?{label:t,icon:n,kind:`editor`,hidden:s,detect:c,env:l,args:u??o??Nl,open:d,supportsSsh:!0}:void 0}}}'
+);
+
+applyReplacement(
+  "current-_C-editor-factory-linux-support",
+  'function _C({id:e,label:t,icon:n,darwinDetect:r,win32Detect:i,darwinEnv:a,darwinArgs:o,hidden:s}){return{id:e,platforms:{darwin:r?{label:t,icon:n,kind:`editor`,hidden:s,detect:r,env:a,args:o??vC,supportsSsh:!0}:void 0,win32:i?{label:t,icon:n,kind:`editor`,hidden:s,detect:i,args:vC,supportsSsh:!0}:void 0}}}',
+  'function _C({id:e,label:t,icon:n,darwinDetect:r,win32Detect:i,linuxDetect:c,darwinEnv:a,darwinArgs:o,linuxEnv:l,linuxArgs:u,linuxOpen:d,hidden:s}){return{id:e,platforms:{darwin:r?{label:t,icon:n,kind:`editor`,hidden:s,detect:r,env:a,args:o??vC,supportsSsh:!0}:void 0,win32:i?{label:t,icon:n,kind:`editor`,hidden:s,detect:i,args:vC,supportsSsh:!0}:void 0,linux:c?{label:t,icon:n,kind:`editor`,hidden:s,detect:c,env:l,args:u??o??vC,open:d,supportsSsh:!0}:void 0}}}'
+);
+
+applyReplacement(
+  "current-pu-editor-factory-linux-support",
+  'function Pu({id:e,label:t,icon:n,toolboxTarget:r,macExecutable:i,windowsPathCommands:a,windowsInstallDirPrefixes:o,windowsInstallExecutables:s,windowsFallbackPaths:c}){return{id:e,platforms:{darwin:{label:t,icon:n,kind:`editor`,detect:()=>Ru(r,[`/Applications/${t}.app/Contents/MacOS/${i}`],t,i),args:Vu},win32:a&&o&&s?{label:t,icon:n,kind:`editor`,detect:()=>zu({pathCommands:a,installDirPrefixes:o,installExecutables:s,fallbackPaths:c}),args:Vu}:void 0}}}',
+  'function Pu({id:e,label:t,icon:n,toolboxTarget:r,macExecutable:i,windowsPathCommands:a,windowsInstallDirPrefixes:o,windowsInstallExecutables:s,windowsFallbackPaths:c}){return{id:e,platforms:{darwin:{label:t,icon:n,kind:`editor`,detect:()=>Ru(r,[`/Applications/${t}.app/Contents/MacOS/${i}`],t,i),args:Vu},win32:a&&o&&s?{label:t,icon:n,kind:`editor`,detect:()=>zu({pathCommands:a,installDirPrefixes:o,installExecutables:s,fallbackPaths:c}),args:Vu}:void 0,linux:{label:t,icon:n,kind:`editor`,detect:()=>__codexLinuxJetBrainsDetect(r,i,a),args:Vu}}}}'
+);
+
+if (!source.includes('function __codexLinuxFindOpenTarget(')) {
+  applyReplacement(
+    "current-linux-open-target-helper-inject",
+    'wd=t.Or(`open-in-targets`);function Td(e){return Cd.flatMap(t=>{let n=t.platforms[e];return n?[{id:t.id,...n}]:[]})}',
+    'wd=t.Or(`open-in-targets`);function __codexLinuxWhich(e){const t=require(`node:child_process`),n=require(`node:fs`);for(const r of e){if(!r)continue;try{const e=t.spawnSync(`which`,[r],{encoding:`utf8`,timeout:1e3}),i=e.stdout?.trim();if(e.status===0&&i&&n.existsSync(i))return i}catch{}}return null}function __codexLinuxFindOpenTarget(e,t,n){const r=require(`node:fs`),i=typeof e===`string`&&e.length>0?process.env[e]?.trim()??``:``;if(i&&r.existsSync(i))return i;for(const e of t??[])if(e&&r.existsSync(e))return e;return __codexLinuxWhich(n??[])}function __codexLinuxJetBrainsDetect(e,t,n){const r=Array.from(new Set([...(n??[]),t].filter(Boolean).map(e=>e.replace(/64\\.exe$/i,``).replace(/\\.exe$/i,``))));const i=process.env.HOME??``,a=r.flatMap(t=>[`${i}/.local/share/JetBrains/Toolbox/scripts/${t}`,`${i}/.local/bin/${t}`,`${i}/bin/${t}`,`/usr/local/bin/${t}`,`/usr/bin/${t}`,`/opt/${t}/bin/${t}`,`/opt/${t}/bin/${t}.sh`]);return __codexLinuxFindOpenTarget(``,a,r)}function Td(e){return Cd.flatMap(t=>{let n=t.platforms[e];return n?[{id:t.id,...n}]:[]})}'
+  );
+}
+
+if (!source.includes('function __codexLinuxFindOpenTarget(')) {
+  applyReplacement(
+    "current-linux-open-target-helper-before-hC",
+    'function hC({label:e,icon:t,kind:n,platform:r})',
+    'function __codexLinuxWhich(e){const t=require(`node:child_process`),n=require(`node:fs`);for(const r of e){if(!r)continue;try{const e=t.spawnSync(`which`,[r],{encoding:`utf8`,timeout:1e3}),i=e.stdout?.trim();if(e.status===0&&i&&n.existsSync(i))return i}catch{}}return null}function __codexLinuxFindOpenTarget(e,t,n){const r=require(`node:fs`),i=typeof e===`string`&&e.length>0?process.env[e]?.trim()??``:``;if(i&&r.existsSync(i))return i;for(const e of t??[])if(e&&r.existsSync(e))return e;return __codexLinuxWhich(n??[])}function __codexLinuxJetBrainsDetect(e,t,n){const r=Array.from(new Set([...(n??[]),t].filter(Boolean).map(e=>e.replace(/64\\.exe$/i,``).replace(/\\.exe$/i,``))));const i=process.env.HOME??``,a=r.flatMap(t=>[`${i}/.local/share/JetBrains/Toolbox/scripts/${t}`,`${i}/.local/bin/${t}`,`${i}/bin/${t}`,`/usr/local/bin/${t}`,`/usr/bin/${t}`,`/opt/${t}/bin/${t}`,`/opt/${t}/bin/${t}.sh`]);return __codexLinuxFindOpenTarget(``,a,r)}function hC({label:e,icon:t,kind:n,platform:r})'
+  );
+}
+
+if (!source.includes('function __codexLinuxFindOpenTarget(')) {
+  const currentPlatformWrapperRe = /function ([A-Za-z_$][\w$]*)\(\{label:([A-Za-z_$][\w$]*),icon:([A-Za-z_$][\w$]*),kind:([A-Za-z_$][\w$]*),platform:([A-Za-z_$][\w$]*)\}\)\{return\{label:\5\.label\?\?\2,icon:\5\.icon\?\?\3,kind:\5\.kind\?\?\4,hidden:\5\.hidden,detect:\5\.detect,iconPath:\5\.iconPath,args:\5\.args,env:\5\.env,open:\5\.open\}\}/;
+  applyRegexReplacement(
+    "current-linux-open-target-helper-before-platform-wrapper",
+    currentPlatformWrapperRe,
+    (_, fnName, labelVar, iconVar, kindVar, platformVar) =>
+      `function __codexLinuxWhich(e){const t=require(\`node:child_process\`),n=require(\`node:fs\`);for(const r of e){if(!r)continue;try{const e=t.spawnSync(\`which\`,[r],{encoding:\`utf8\`,timeout:1e3}),i=e.stdout?.trim();if(e.status===0&&i&&n.existsSync(i))return i}catch{}}return null}function __codexLinuxFindOpenTarget(e,t,n){const r=require(\`node:fs\`),i=typeof e===\`string\`&&e.length>0?process.env[e]?.trim()??\`\`:\`\`;if(i&&r.existsSync(i))return i;for(const e of t??[])if(e&&r.existsSync(e))return e;return __codexLinuxWhich(n??[])}function __codexLinuxJetBrainsDetect(e,t,n){const r=Array.from(new Set([...(n??[]),t].filter(Boolean).map(e=>e.replace(/64\\\\.exe$/i,\`\`).replace(/\\\\.exe$/i,\`\`))));const i=process.env.HOME??\`\`,a=r.flatMap(t=>[\`\${i}/.local/share/JetBrains/Toolbox/scripts/\${t}\`,\`\${i}/.local/bin/\${t}\`,\`\${i}/bin/\${t}\`,\`/usr/local/bin/\${t}\`,\`/usr/bin/\${t}\`,\`/opt/\${t}/bin/\${t}\`,\`/opt/\${t}/bin/\${t}.sh\`]);return __codexLinuxFindOpenTarget(\`\`,a,r)}function ${fnName}({label:${labelVar},icon:${iconVar},kind:${kindVar},platform:${platformVar}}){return{label:${platformVar}.label??${labelVar},icon:${platformVar}.icon??${iconVar},kind:${platformVar}.kind??${kindVar},hidden:${platformVar}.hidden,detect:${platformVar}.detect,iconPath:${platformVar}.iconPath,args:${platformVar}.args,env:${platformVar}.env,open:${platformVar}.open}}`
+  );
+}
+
+if (!source.includes('function __codexLinuxAugmentOpenTargets(')) {
+  const currentLinuxTargetListRe = /var ([A-Za-z_$][\w$]*)=bE\(process\.platform\),([A-Za-z_$][\w$]*)=jE\(\1\),([A-Za-z_$][\w$]*)=new Set\(\1\.filter\(e=>e\.kind===`editor`\)\.map\(e=>e\.id\)\),([A-Za-z_$][\w$]*)=null,([A-Za-z_$][\w$]*)=null;/;
+  applyRegexReplacement(
+    "current-linux-target-list-augment",
+    currentLinuxTargetListRe,
+    (_, targetListVar, serializedVar, editorSetVar, detectedVar, cachedVar) =>
+      `function __codexLinuxGotoArgs(e,t){return t?[\`--goto\`,\`\${e}:\${t.line}:\${t.column}\`]:[e]}function __codexLinuxColonArgs(e,t){return t?[\`\${e}:\${t.line}:\${t.column}\`]:[e]}function __codexLinuxJetBrainsArgs(e,t){return t?[\`--line\`,t.line.toString(),\`--column\`,t.column.toString(),e]:[e]}function __codexLinuxNearestExistingPath(e){let t=e;for(;;){if(require(\`node:fs\`).existsSync(t))return t;let n=require(\`node:path\`).dirname(t);if(n===t)return e;t=n}}function __codexLinuxFileManagerArgs(e){const t=__codexLinuxNearestExistingPath(e);try{return[require(\`node:fs\`).existsSync(t)&&require(\`node:fs\`).statSync(t).isDirectory()?t:require(\`node:path\`).dirname(t)]}catch{return[require(\`node:path\`).dirname(t)]}}function __codexLinuxAugmentOpenTargets(e){if(process.platform!==\`linux\`)return e;const t=t=>{const n=e.findIndex(e=>e.id===t.id);n===-1?e.push(t):e[n]={...e[n],...t}};t({id:\`fileManager\`,label:\`File Manager\`,icon:\`apps/file-explorer.png\`,kind:\`fileManager\`,detect:()=>__codexLinuxFindOpenTarget(\`\`,[\`/usr/bin/xdg-open\`,\`/usr/local/bin/xdg-open\`],[\`xdg-open\`]),args:__codexLinuxFileManagerArgs});t({id:\`cursor\`,label:\`Cursor\`,icon:\`apps/cursor.png\`,kind:\`editor\`,detect:()=>__codexLinuxFindOpenTarget(\`CODEX_CURSOR_PATH\`,[\`/usr/bin/cursor\`,\`/usr/local/bin/cursor\`,\`/opt/Cursor/cursor\`,\`/opt/cursor/cursor\`,\`/snap/bin/cursor\`,\`\${process.env.HOME??""}/.local/bin/cursor\`,\`\${process.env.HOME??""}/Applications/Cursor.AppImage\`,\`\${process.env.HOME??""}/Applications/cursor.appimage\`],[\`cursor\`]),args:__codexLinuxGotoArgs,supportsSsh:!0});t({id:\`zed\`,label:\`Zed\`,icon:\`apps/zed.png\`,kind:\`editor\`,detect:()=>__codexLinuxFindOpenTarget(\`CODEX_ZED_PATH\`,[\`/usr/bin/zeditor\`,\`/usr/local/bin/zeditor\`,\`/usr/bin/zed\`,\`/usr/local/bin/zed\`,\`/snap/bin/zed\`,\`\${process.env.HOME??""}/.local/bin/zeditor\`,\`\${process.env.HOME??""}/.local/bin/zed\`],[\`zeditor\`,\`zed\`]),args:__codexLinuxColonArgs,supportsSsh:!0});t({id:\`sublimeText\`,label:\`Sublime Text\`,icon:\`apps/sublime-text.png\`,kind:\`editor\`,detect:()=>__codexLinuxFindOpenTarget(\`CODEX_SUBLIME_TEXT_PATH\`,[\`/opt/sublime_text/sublime_text\`,\`/usr/bin/subl\`,\`/usr/bin/sublime_text\`,\`/usr/local/bin/subl\`,\`/usr/local/bin/sublime_text\`,\`\${process.env.HOME??""}/.local/bin/subl\`,\`\${process.env.HOME??""}/.local/bin/sublime_text\`],[\`subl\`,\`sublime_text\`]),args:__codexLinuxColonArgs,supportsSsh:!0});for(const[n,r,i,a,o]of[[\`androidStudio\`,\`Android Studio\`,\`apps/android-studio.png\`,\`studio\`,[\`studio64\`,\`studio\`]],[\`intellij\`,\`IntelliJ IDEA\`,\`apps/intellij.png\`,\`idea\`,[\`idea64\`,\`idea\`]],[\`rider\`,\`Rider\`,\`apps/rider.png\`,\`rider\`,[\`rider64\`,\`rider\`]],[\`goland\`,\`GoLand\`,\`apps/goland.png\`,\`goland\`,[\`goland\`]],[\`rustrover\`,\`RustRover\`,\`apps/rustrover.png\`,\`rustrover\`,[\`rustrover\`]],[\`pycharm\`,\`PyCharm\`,\`apps/pycharm.png\`,\`pycharm\`,[\`pycharm64\`,\`pycharm\`]],[\`webstorm\`,\`WebStorm\`,\`apps/webstorm.svg\`,\`webstorm\`,[\`webstorm64\`,\`webstorm\`]],[\`phpstorm\`,\`PhpStorm\`,\`apps/phpstorm.png\`,\`phpstorm\`,[\`phpstorm64\`,\`phpstorm\`]]])t({id:n,label:r,icon:i,kind:\`editor\`,detect:()=>__codexLinuxJetBrainsDetect(n,a,o),args:__codexLinuxJetBrainsArgs,supportsSsh:!0});return e}var ${targetListVar}=bE(process.platform);process.platform===\`linux\`&&__codexLinuxAugmentOpenTargets(${targetListVar});var ${serializedVar}=jE(${targetListVar}),${editorSetVar}=new Set(${targetListVar}.filter(e=>e.kind===\`editor\`).map(e=>e.id)),${detectedVar}=null,${cachedVar}=null;`
+  );
+}
+
+const linuxFileManagerFallbackRe = /function ([A-Za-z_$][\w$]*)\(\{target:([A-Za-z_$][\w$]*),hasExplicitTarget:([A-Za-z_$][\w$]*),allowPlatformFallback:([A-Za-z_$][\w$]*)=!0,platform:([A-Za-z_$][\w$]*)\}\)\{return \2\|\|\(!\3&&\4&&\5===`win32`\?`fileManager`:null\)\}/;
+applyRegexReplacement(
+  "linux-file-manager-fallback",
+  linuxFileManagerFallbackRe,
+  (_, fnName, targetVar, explicitVar, fallbackVar, platformVar) =>
+    `function ${fnName}({target:${targetVar},hasExplicitTarget:${explicitVar},allowPlatformFallback:${fallbackVar}=!0,platform:${platformVar}}){return ${targetVar}||(!${explicitVar}&&${fallbackVar}&&(${platformVar}===\`win32\`||${platformVar}===\`linux\`)?\`fileManager\`:null)}`
+);
+
+applyReplacement(
+  "current-vscode-linux-target-modern",
+  'var td=Ml({id:`vscode`,label:`VS Code`,icon:`apps/vscode.png`,darwinDetect:()=>Gc([`/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code`,`/Applications/Code.app/Contents/Resources/app/bin/code`]),win32Detect:nd});',
+  'var td=Ml({id:`vscode`,label:`VS Code`,icon:`apps/vscode.png`,darwinDetect:()=>Gc([`/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code`,`/Applications/Code.app/Contents/Resources/app/bin/code`]),win32Detect:nd,linuxDetect:()=>__codexLinuxFindOpenTarget(`CODEX_VSCODE_PATH`,[`/usr/bin/code`,`/usr/local/bin/code`,`/usr/share/code/bin/code`,`/opt/visual-studio-code/bin/code`,`/usr/bin/codium`,`/usr/local/bin/codium`,`/usr/share/codium/bin/codium`,`/opt/visual-studio-codium/bin/codium`,`/snap/bin/code`,`/snap/bin/codium`,`${process.env.HOME??""}/.local/bin/code`,`${process.env.HOME??""}/.local/bin/codium`,`${process.env.HOME??""}/.local/share/flatpak/exports/bin/com.visualstudio.code`,`${process.env.HOME??""}/.local/share/flatpak/exports/bin/com.vscodium.codium`,`/var/lib/flatpak/exports/bin/com.visualstudio.code`,`/var/lib/flatpak/exports/bin/com.vscodium.codium`],[`code`,`codium`])});'
+);
+
+applyReplacement(
+  "current-vscode-insiders-linux-target-modern",
+  'var rd=Ml({id:`vscodeInsiders`,label:`VS Code Insiders`,icon:`apps/vscode-insiders.png`,darwinDetect:()=>Gc([`/Applications/Visual Studio Code - Insiders.app/Contents/Resources/app/bin/code`,`/Applications/Code - Insiders.app/Contents/Resources/app/bin/code`]),win32Detect:id});',
+  'var rd=Ml({id:`vscodeInsiders`,label:`VS Code Insiders`,icon:`apps/vscode-insiders.png`,darwinDetect:()=>Gc([`/Applications/Visual Studio Code - Insiders.app/Contents/Resources/app/bin/code`,`/Applications/Code - Insiders.app/Contents/Resources/app/bin/code`]),win32Detect:id,linuxDetect:()=>__codexLinuxFindOpenTarget(`CODEX_VSCODE_INSIDERS_PATH`,[`/usr/bin/code-insiders`,`/usr/local/bin/code-insiders`,`/snap/bin/code-insiders`,`${process.env.HOME??""}/.local/bin/code-insiders`,`${process.env.HOME??""}/.local/share/flatpak/exports/bin/com.visualstudio.code-insiders`,`/var/lib/flatpak/exports/bin/com.visualstudio.code-insiders`],[`code-insiders`,`codium-insiders`])});'
+);
+
+applyReplacement(
+  "current-cursor-linux-target-modern",
+  'var au=Ml({id:`cursor`,label:`Cursor`,icon:`apps/cursor.png`,darwinDetect:()=>su()?.electronBin??null,win32Detect:cu,darwinEnv:()=>{let e={...process.env};return e.VSCODE_NODE_OPTIONS=e.NODE_OPTIONS,e.VSCODE_NODE_REPL_EXTERNAL_MODULE=e.NODE_REPL_EXTERNAL_MODULE,delete e.NODE_OPTIONS,delete e.NODE_REPL_EXTERNAL_MODULE,e.ELECTRON_RUN_AS_NODE=`1`,e},darwinArgs:(...e)=>{let t=su();if(!t)throw Error(`Cursor CLI entrypoint not available`);return[t.cliJs,...ou(...e)]}}),',
+  'var au=Ml({id:`cursor`,label:`Cursor`,icon:`apps/cursor.png`,darwinDetect:()=>su()?.electronBin??null,win32Detect:cu,linuxDetect:()=>__codexLinuxFindOpenTarget(`CODEX_CURSOR_PATH`,[`/usr/bin/cursor`,`/usr/local/bin/cursor`,`/opt/Cursor/cursor`,`/opt/cursor/cursor`,`/snap/bin/cursor`,`${process.env.HOME??""}/.local/bin/cursor`,`${process.env.HOME??""}/Applications/Cursor.AppImage`,`${process.env.HOME??""}/Applications/cursor.appimage`],[`cursor`]),darwinEnv:()=>{let e={...process.env};return e.VSCODE_NODE_OPTIONS=e.NODE_OPTIONS,e.VSCODE_NODE_REPL_EXTERNAL_MODULE=e.NODE_REPL_EXTERNAL_MODULE,delete e.NODE_OPTIONS,delete e.NODE_REPL_EXTERNAL_MODULE,e.ELECTRON_RUN_AS_NODE=`1`,e},darwinArgs:(...e)=>{let t=su();if(!t)throw Error(`Cursor CLI entrypoint not available`);return[t.cliJs,...ou(...e)]}}),'
+);
+
+applyReplacement(
+  "current-windsurf-linux-target-modern",
+  'od=Ml({id:`windsurf`,label:`Windsurf`,icon:`apps/windsurf.png`,darwinDetect:()=>Gc([`/Applications/Windsurf.app/Contents/Resources/app/bin/windsurf`])}),',
+  'od=Ml({id:`windsurf`,label:`Windsurf`,icon:`apps/windsurf.png`,darwinDetect:()=>Gc([`/Applications/Windsurf.app/Contents/Resources/app/bin/windsurf`]),linuxDetect:()=>__codexLinuxFindOpenTarget(`CODEX_WINDSURF_PATH`,[`/usr/bin/windsurf`,`/usr/local/bin/windsurf`,`/opt/Windsurf/windsurf`,`/opt/windsurf/windsurf`,`/snap/bin/windsurf`,`${process.env.HOME??""}/.local/bin/windsurf`,`${process.env.HOME??""}/Applications/Windsurf.AppImage`,`${process.env.HOME??""}/Applications/windsurf.appimage`],[`windsurf`])}),'
+);
+
+applyReplacement(
+  "current-antigravity-linux-target-modern",
+  'Pl=Ml({id:`antigravity`,label:`Antigravity`,icon:`apps/antigravity.png`,darwinDetect:()=>Gc([`/Applications/Antigravity.app/Contents/Resources/app/bin/antigravity`]),win32Detect:Fl});',
+  'Pl=Ml({id:`antigravity`,label:`Antigravity`,icon:`apps/antigravity.png`,darwinDetect:()=>Gc([`/Applications/Antigravity.app/Contents/Resources/app/bin/antigravity`]),win32Detect:Fl,linuxDetect:()=>__codexLinuxFindOpenTarget(`CODEX_ANTIGRAVITY_PATH`,[`/usr/bin/antigravity`,`/usr/local/bin/antigravity`,`/snap/bin/antigravity`,`${process.env.HOME??""}/.local/bin/antigravity`],[`antigravity`])});'
+);
+
+applyReplacement(
+  "current-file-manager-linux-target-modern",
+  'var lu=jl({id:`fileManager`,label:`Finder`,icon:`apps/finder.png`,kind:`fileManager`,darwin:{detect:()=>`open`,args:e=>rl(e)},win32:{label:`File Explorer`,icon:`apps/file-explorer.png`,detect:uu,args:e=>rl(e),open:async({path:e})=>du(e)}});',
+  'var lu=jl({id:`fileManager`,label:`Finder`,icon:`apps/finder.png`,kind:`fileManager`,darwin:{detect:()=>`open`,args:e=>rl(e)},win32:{label:`File Explorer`,icon:`apps/file-explorer.png`,detect:uu,args:e=>rl(e),open:async({path:e})=>du(e)},linux:{label:`File Manager`,icon:`apps/file-explorer.png`,detect:()=>__codexLinuxFindOpenTarget(``,[`/usr/bin/xdg-open`,`/usr/local/bin/xdg-open`],[`xdg-open`]),args:e=>[(function(t){let n=t;for(;;){if(require(`node:fs`).existsSync(n))return n;let e=require(`node:path`).dirname(n);if(e===n)return t;n=e}})(e)]}});'
+);
+
+applyReplacement(
+  "current-sublime-linux-target-modern",
+  'var Uu=jl({id:`sublimeText`,label:`Sublime Text`,icon:`apps/sublime-text.png`,kind:`editor`,darwin:{detect:Wu,args:Hu},win32:{detect:Gu,args:Hu}});',
+  'var Uu=jl({id:`sublimeText`,label:`Sublime Text`,icon:`apps/sublime-text.png`,kind:`editor`,darwin:{detect:Wu,args:Hu},win32:{detect:Gu,args:Hu},linux:{detect:()=>__codexLinuxFindOpenTarget(`CODEX_SUBLIME_TEXT_PATH`,[`/opt/sublime_text/sublime_text`,`/usr/bin/subl`,`/usr/bin/sublime_text`,`/usr/local/bin/subl`,`/usr/local/bin/sublime_text`,`${process.env.HOME??""}/.local/bin/subl`,`${process.env.HOME??""}/.local/bin/sublime_text`],[`subl`,`sublime_text`]),args:Hu}});'
+);
+
+applyReplacement(
+  "current-zed-linux-target-modern",
+  'var _d={id:`zed`,platforms:{darwin:{label:`Zed`,icon:`apps/zed.png`,kind:`editor`,detect:vd,args:Hu,open:async({command:e,path:t,location:n})=>{await Sd(e,t,n)}},win32:{label:`Zed`,icon:`apps/zed.png`,kind:`editor`,detect:yd,args:Hu}}};',
+  'var _d={id:`zed`,platforms:{darwin:{label:`Zed`,icon:`apps/zed.png`,kind:`editor`,detect:vd,args:Hu,open:async({command:e,path:t,location:n})=>{await Sd(e,t,n)}},win32:{label:`Zed`,icon:`apps/zed.png`,kind:`editor`,detect:yd,args:Hu},linux:{label:`Zed`,icon:`apps/zed.png`,kind:`editor`,detect:()=>__codexLinuxFindOpenTarget(`CODEX_ZED_PATH`,[`/usr/bin/zed`,`/usr/local/bin/zed`,`/snap/bin/zed`,`${process.env.HOME??""}/.local/bin/zed`],[`zed`]),args:Hu}}};'
+);
 
 applyReplacement(
   "legacy-macos-guard",
@@ -588,6 +804,18 @@ const vfeNew = 'async function vfe(t,e,n){if(process.platform==="win32")throw ne
 applyReplacement("legacy-vfe-vscode-insiders-open", vfeOld, vfeNew);
 applyReplacement("legacy-vfe-vscode-insiders-open-repatch", vfePatched, vfeNew);
 
+const ewOld = 'function Ew({id:e,label:t,icon:n,darwinDetect:r,win32Detect:i,darwinEnv:a,darwinArgs:o,hidden:s}){return{id:e,platforms:{darwin:r?{label:t,icon:n,kind:`editor`,hidden:s,detect:r,env:a,args:o??Dw,supportsSsh:!0}:void 0,win32:i?{label:t,icon:n,kind:`editor`,hidden:s,detect:i,args:Dw,supportsSsh:!0}:void 0}}}';
+const ewNew = 'function Ew({id:e,label:t,icon:n,darwinDetect:r,win32Detect:i,linuxDetect:c,darwinEnv:a,darwinArgs:o,linuxEnv:l,linuxArgs:u,linuxOpen:d,hidden:s}){return{id:e,platforms:{darwin:r?{label:t,icon:n,kind:`editor`,hidden:s,detect:r,env:a,args:o??Dw,supportsSsh:!0}:void 0,win32:i?{label:t,icon:n,kind:`editor`,hidden:s,detect:i,args:Dw,supportsSsh:!0}:void 0,linux:c?{label:t,icon:n,kind:`editor`,hidden:s,detect:c,env:l,args:u??o??Dw,open:d,supportsSsh:!0}:void 0}}}';
+applyReplacement("modern-ew-linux-support", ewOld, ewNew);
+
+const modernHiddenEditorFactoryRe = /function ([A-Za-z_$][\w$]*)\(\{id:([A-Za-z_$][\w$]*),label:([A-Za-z_$][\w$]*),icon:([A-Za-z_$][\w$]*),darwinDetect:([A-Za-z_$][\w$]*),win32Detect:([A-Za-z_$][\w$]*),darwinEnv:([A-Za-z_$][\w$]*),darwinArgs:([A-Za-z_$][\w$]*),hidden:([A-Za-z_$][\w$]*)\}\)\{return\{id:\2,platforms:\{darwin:\5\?\{label:\3,icon:\4,kind:[`"]editor[`"],hidden:\9,detect:\5,env:\7,args:\8\?\?([A-Za-z_$][\w$]*),supportsSsh:!0\}:void 0,win32:\6\?\{label:\3,icon:\4,kind:[`"]editor[`"],hidden:\9,detect:\6,args:\10,supportsSsh:!0\}:void 0\}\}\}/;
+applyRegexReplacement(
+  "modern-hidden-editor-factory-linux-support",
+  modernHiddenEditorFactoryRe,
+  (_, fnName, idVar, labelVar, iconVar, darwinVar, win32Var, darwinEnvVar, darwinArgsVar, hiddenVar, defaultArgsVar) =>
+    `function ${fnName}({id:${idVar},label:${labelVar},icon:${iconVar},darwinDetect:${darwinVar},win32Detect:${win32Var},linuxDetect:a,darwinEnv:${darwinEnvVar},darwinArgs:${darwinArgsVar},linuxEnv:c,linuxArgs:u,linuxOpen:l,hidden:${hiddenVar}}){return{id:${idVar},platforms:{darwin:${darwinVar}?{label:${labelVar},icon:${iconVar},kind:"editor",hidden:${hiddenVar},detect:${darwinVar},env:${darwinEnvVar},args:${darwinArgsVar}??${defaultArgsVar},supportsSsh:!0}:void 0,win32:${win32Var}?{label:${labelVar},icon:${iconVar},kind:"editor",hidden:${hiddenVar},detect:${win32Var},args:${defaultArgsVar},supportsSsh:!0}:void 0,linux:a?{label:${labelVar},icon:${iconVar},kind:"editor",hidden:${hiddenVar},detect:a,env:c,args:u??${darwinArgsVar}??${defaultArgsVar},open:l,supportsSsh:!0}:void 0}}}`
+);
+
 const modernEditorFactoryRe = /function ([A-Za-z_$][\w$]*)\(\{id:([A-Za-z_$][\w$]*),label:([A-Za-z_$][\w$]*),icon:([A-Za-z_$][\w$]*),darwinDetect:([A-Za-z_$][\w$]*),win32Detect:([A-Za-z_$][\w$]*),darwinEnv:([A-Za-z_$][\w$]*),darwinArgs:([A-Za-z_$][\w$]*)\}\)\{return\{id:\2,platforms:\{darwin:\5\?\{label:\3,icon:\4,kind:"editor",detect:\5,env:\7,args:\8\?\?([A-Za-z_$][\w$]*)\}:void 0,win32:\6\?\{label:\3,icon:\4,kind:"editor",detect:\6,args:\9\}:void 0\}\}\}/;
 applyRegexReplacement(
   "modern-editor-factory-linux-support",
@@ -596,25 +824,55 @@ applyRegexReplacement(
     `function ${fnName}({id:${idVar},label:${labelVar},icon:${iconVar},darwinDetect:${darwinVar},win32Detect:${win32Var},linuxDetect:a,darwinEnv:${darwinEnvVar},darwinArgs:${darwinArgsVar},linuxEnv:c,linuxArgs:u,linuxOpen:l}){return{id:${idVar},platforms:{darwin:${darwinVar}?{label:${labelVar},icon:${iconVar},kind:"editor",detect:${darwinVar},env:${darwinEnvVar},args:${darwinArgsVar}??${defaultArgsVar}}:void 0,win32:${win32Var}?{label:${labelVar},icon:${iconVar},kind:"editor",detect:${win32Var},args:${defaultArgsVar}}:void 0,linux:a?{label:${labelVar},icon:${iconVar},kind:"editor",detect:a,env:c,args:u??${defaultArgsVar},open:l}:void 0}}}`
 );
 
-const modernVSCodeTargetRe = /const ([A-Za-z_$][\w$]*)=([A-Za-z_$][\w$]*)\(\{id:"vscode",label:"VS Code",icon:"apps\/vscode\.png",([^}]*)\}\);/;
+const modernVSCodeTargetRe = /(const|var) ([A-Za-z_$][\w$]*)=([A-Za-z_$][\w$]*)\(\{id:[`"]vscode[`"],label:[`"]VS Code[`"],icon:[`"]apps\/vscode\.png[`"],([^}]*)\}\);/;
 applyRegexReplacement(
   "modern-vscode-linux-target",
   modernVSCodeTargetRe,
-  (full, constVar, factoryVar, props) => {
-    if (props.includes("linuxDetect:")) return full;
+  (full, declaration, targetVar, factoryVar, props) => {
+    if (props.includes("linuxDetect:") && !props.includes("__codexVSCodeLinuxDetect")) return full;
     const cleanProps = props.endsWith(",") ? props.slice(0, -1) : props;
-    return `const ${constVar}=${factoryVar}({id:"vscode",label:"VS Code",icon:"apps/vscode.png",${cleanProps},linuxDetect:__codexVSCodeLinuxDetect,linuxArgs:__codexVSCodeLinuxArgs,linuxOpen:__codexVSCodeLinuxOpen});`;
+    const cleanedProps = cleanProps
+      .replace(/,?linuxDetect:__codexVSCodeLinuxDetect/g, "")
+      .replace(/,?linuxArgs:__codexVSCodeLinuxArgs/g, "")
+      .replace(/,?linuxOpen:__codexVSCodeLinuxOpen/g, "");
+    return `${declaration} ${targetVar}=${factoryVar}({id:\`vscode\`,label:\`VS Code\`,icon:\`apps/vscode.png\`,${cleanedProps},linuxDetect:()=>__codexLinuxFindOpenTarget(\`CODEX_VSCODE_PATH\`,[\`/usr/bin/code\`,\`/usr/local/bin/code\`,\`/usr/share/code/bin/code\`,\`/opt/visual-studio-code/bin/code\`,\`/usr/bin/codium\`,\`/usr/local/bin/codium\`,\`/usr/share/codium/bin/codium\`,\`/opt/visual-studio-codium/bin/codium\`,\`/snap/bin/code\`,\`/snap/bin/codium\`,\`\${process.env.HOME??""}/.local/bin/code\`,\`\${process.env.HOME??""}/.local/bin/codium\`,\`\${process.env.HOME??""}/.local/share/flatpak/exports/bin/com.visualstudio.code\`,\`\${process.env.HOME??""}/.local/share/flatpak/exports/bin/com.vscodium.codium\`,\`/var/lib/flatpak/exports/bin/com.visualstudio.code\`,\`/var/lib/flatpak/exports/bin/com.vscodium.codium\`],[\`code\`,\`codium\`])});`;
   }
 );
 
-const modernVSCodeInsidersTargetRe = /const ([A-Za-z_$][\w$]*)=([A-Za-z_$][\w$]*)\(\{id:"vscodeInsiders",label:"VS Code Insiders",icon:"apps\/vscode-insiders\.png",([^}]*)\}\);/;
+const modernVSCodeInsidersTargetRe = /(const|var) ([A-Za-z_$][\w$]*)=([A-Za-z_$][\w$]*)\(\{id:[`"]vscodeInsiders[`"],label:[`"]VS Code Insiders[`"],icon:[`"]apps\/vscode-insiders\.png[`"],([^}]*)\}\);/;
 applyRegexReplacement(
   "modern-vscode-insiders-linux-target",
   modernVSCodeInsidersTargetRe,
-  (full, constVar, factoryVar, props) => {
+  (full, declaration, targetVar, factoryVar, props) => {
+    if (props.includes("linuxDetect:") && !props.includes("__codexVSCodeInsidersLinuxDetect")) return full;
+    const cleanProps = props.endsWith(",") ? props.slice(0, -1) : props;
+    const cleanedProps = cleanProps
+      .replace(/,?linuxDetect:__codexVSCodeInsidersLinuxDetect/g, "")
+      .replace(/,?linuxArgs:__codexVSCodeLinuxArgs/g, "")
+      .replace(/,?linuxOpen:__codexVSCodeLinuxOpen/g, "");
+    return `${declaration} ${targetVar}=${factoryVar}({id:\`vscodeInsiders\`,label:\`VS Code Insiders\`,icon:\`apps/vscode-insiders.png\`,${cleanedProps},linuxDetect:()=>__codexLinuxFindOpenTarget(\`CODEX_VSCODE_INSIDERS_PATH\`,[\`/usr/bin/code-insiders\`,\`/usr/local/bin/code-insiders\`,\`/snap/bin/code-insiders\`,\`\${process.env.HOME??""}/.local/bin/code-insiders\`,\`\${process.env.HOME??""}/.local/share/flatpak/exports/bin/com.visualstudio.code-insiders\`,\`/var/lib/flatpak/exports/bin/com.visualstudio.code-insiders\`],[\`code-insiders\`,\`codium-insiders\`])});`;
+  }
+);
+
+const modernWindsurfTargetRe = /([A-Za-z_$][\w$]*)=([A-Za-z_$][\w$]*)\(\{id:[`"]windsurf[`"],label:[`"]Windsurf[`"],icon:[`"]apps\/windsurf\.png[`"],([^}]*)\}\)([,;])/;
+applyRegexReplacement(
+  "modern-windsurf-linux-target",
+  modernWindsurfTargetRe,
+  (full, targetVar, factoryVar, props, tail) => {
     if (props.includes("linuxDetect:")) return full;
     const cleanProps = props.endsWith(",") ? props.slice(0, -1) : props;
-    return `const ${constVar}=${factoryVar}({id:"vscodeInsiders",label:"VS Code Insiders",icon:"apps/vscode-insiders.png",${cleanProps},linuxDetect:__codexVSCodeInsidersLinuxDetect,linuxArgs:__codexVSCodeLinuxArgs,linuxOpen:__codexVSCodeLinuxOpen});`;
+    return `${targetVar}=${factoryVar}({id:\`windsurf\`,label:\`Windsurf\`,icon:\`apps/windsurf.png\`,${cleanProps},linuxDetect:()=>__codexLinuxFindOpenTarget(\`CODEX_WINDSURF_PATH\`,[\`/usr/bin/windsurf\`,\`/usr/local/bin/windsurf\`,\`/opt/Windsurf/windsurf\`,\`/opt/windsurf/windsurf\`,\`/snap/bin/windsurf\`,\`\${process.env.HOME??""}/.local/bin/windsurf\`,\`\${process.env.HOME??""}/Applications/Windsurf.AppImage\`,\`\${process.env.HOME??""}/Applications/windsurf.appimage\`],[\`windsurf\`])})${tail}`;
+  }
+);
+
+const modernAntigravityTargetRe = /([A-Za-z_$][\w$]*)=([A-Za-z_$][\w$]*)\(\{id:[`"]antigravity[`"],label:[`"]Antigravity[`"],icon:[`"]apps\/antigravity\.png[`"],([^}]*)\}\);/;
+applyRegexReplacement(
+  "modern-antigravity-linux-target",
+  modernAntigravityTargetRe,
+  (full, targetVar, factoryVar, props) => {
+    if (props.includes("linuxDetect:")) return full;
+    const cleanProps = props.endsWith(",") ? props.slice(0, -1) : props;
+    return `${targetVar}=${factoryVar}({id:\`antigravity\`,label:\`Antigravity\`,icon:\`apps/antigravity.png\`,${cleanProps},linuxDetect:()=>__codexLinuxFindOpenTarget(\`CODEX_ANTIGRAVITY_PATH\`,[\`/usr/bin/antigravity\`,\`/usr/local/bin/antigravity\`,\`/snap/bin/antigravity\`,\`\${process.env.HOME??""}/.local/bin/antigravity\`],[\`antigravity\`])});`;
   }
 );
 
@@ -960,6 +1218,65 @@ if (source !== original) {
 NODE
 }
 
+patch_goal_slash_command() {
+  local composer_bundle
+  composer_bundle="$(find "$APP_ASAR_DIR/webview/assets" -maxdepth 1 -name 'composer-*.js' ! -name 'composer-atoms-*' -type f -printf '%s\t%p\n' | sort -nr | cut -f2- | head -n 1 || true)"
+
+  if [ -z "$composer_bundle" ]; then
+    warn "No composer-*.js bundle found; skipping Goal slash command patch"
+    return
+  fi
+
+  node - <<'NODE' "$composer_bundle"
+const fs = require('node:fs');
+
+const path = process.argv[2];
+let source = fs.readFileSync(path, 'utf8');
+const original = source;
+const applied = [];
+
+function applyReplacement(name, from, to) {
+  if (!source.includes(from)) return false;
+  source = source.replace(from, to);
+  applied.push(name);
+  return true;
+}
+
+function applyRegexReplacement(name, re, replacement) {
+  const next = source.replace(re, replacement);
+  if (next === source) return false;
+  source = next;
+  applied.push(name);
+  return true;
+}
+
+applyReplacement(
+  'current-goal-slash-command-statsig-gate',
+  'hr=Qi(`3074100722`)&&S(pr?.config,`goals`)===!0&&Jn!==`cloud`,gr=',
+  'hr=S(pr?.config,`goals`)===!0&&Jn!==`cloud`,gr='
+);
+
+applyReplacement(
+  'current-513-goal-slash-command-statsig-gate',
+  'zr=pa(`3074100722`)&&R(Rr?.config,`goals`)===!0&&hr!==`cloud`&&!G,Br=',
+  'zr=R(Rr?.config,`goals`)===!0&&hr!==`cloud`&&!G,Br='
+);
+
+applyRegexReplacement(
+  'generic-goal-slash-command-statsig-gate',
+  /(\b[A-Za-z_$][\w$]*=)([A-Za-z_$][\w$]*)\(`3074100722`\)&&([A-Za-z_$][\w$]*)\(([A-Za-z_$][\w$]*\?\.config),`goals`\)===!0&&([A-Za-z_$][\w$]*)!==`cloud`((?:&&![A-Za-z_$][\w$]*)?)(,[A-Za-z_$][\w$]*=)/,
+  '$1$3($4,`goals`)===!0&&$5!==`cloud`$6$7'
+);
+
+if (source !== original) {
+  fs.writeFileSync(path, source);
+  console.log(`[codex-linux] Goal slash command patch applied (${path}): ${applied.join(", ")}`);
+} else {
+  console.log(`[codex-linux] Goal slash command patch skipped (${path}): no matching patterns found.`);
+}
+NODE
+}
+
 patch_sidebar_active_threads() {
   local webview_index web_bundle_rel web_bundle
 
@@ -1012,7 +1329,6 @@ const alreadyPatched =
 if (alreadyPatched) process.exit(0);
 
 let ok = true;
-
 ok =
   applyExact(
     "cleanup-setting-key",
@@ -1135,7 +1451,6 @@ if (source !== original) {
 }
 NODE
 }
-
 patch_mcp_install_auth() {
   local mcp_bundle
   mcp_bundle="$(find "$APP_ASAR_DIR/webview/assets" -maxdepth 1 -name 'mcp-settings-*.js' -type f -print | head -n 1 || true)"
@@ -1201,7 +1516,7 @@ resolve_electron_version() {
   fi
 
   if have electron; then
-    electron --version | tr -d 'v'
+    env -u ELECTRON_RUN_AS_NODE electron --version | tr -d 'v'
     return
   fi
 
@@ -1260,12 +1575,12 @@ needs_native_rebuild() {
   fi
 
   if [ ! -f "$bnode" ] || [ ! -f "$pnode" ]; then
-    return 1
+    return 0
   fi
 
-  file "$bnode" | grep -q "ELF" || return 1
-  file "$pnode" | grep -q "ELF" || return 1
-  return 0
+  file "$bnode" | grep -q "ELF" || return 0
+  file "$pnode" | grep -q "ELF" || return 0
+  return 1
 }
 
 rebuild_native_modules() {
@@ -1317,6 +1632,12 @@ __NATIVE_PKG__
     return
   fi
 
+  if ! file "$TMP_BUILD_DIR/node_modules/better-sqlite3/build/Release/better_sqlite3.node" | grep -q "ELF" ||
+     ! file "$TMP_BUILD_DIR/node_modules/node-pty/build/Release/pty.node" | grep -q "ELF"; then
+    warn "Rebuild completed but native binaries are not Linux ELF builds."
+    return
+  fi
+
   rm -rf "$APP_ASAR_DIR/node_modules/better-sqlite3" "$APP_ASAR_DIR/node_modules/node-pty"
   cp -aL "$TMP_BUILD_DIR/node_modules/better-sqlite3" "$APP_ASAR_DIR/node_modules/better-sqlite3"
   cp -aL "$TMP_BUILD_DIR/node_modules/node-pty" "$APP_ASAR_DIR/node_modules/node-pty"
@@ -1339,19 +1660,183 @@ json_string_field() {
 
 update_command_hint() {
   local candidates=(
+    "$HOME/.local/bin/codex-linux-update"
+    "$HOME/.local/bin/codex-linux-manager"
+    "$HOME/.local/share/openai-codex-linux-manager/source/linux/codex-linux-manager.sh"
+    "$HOME/codex-launcher/linux/codex-linux-manager.sh"
+    "$HOME/codex-linux-launcher/linux/codex-linux-manager.sh"
+    "$HOME/.local/share/openai-codex-linux-manager/source/linux/codex-linux-bridge.sh"
     "$HOME/codex-launcher/linux/codex-linux-bridge.sh"
     "$HOME/codex-linux-launcher/linux/codex-linux-bridge.sh"
   )
   local candidate
   for candidate in "${candidates[@]}"; do
-    if [ -x "$candidate" ]; then
-      printf '%s --force' "$candidate"
+    if [ -x "$candidate" ] || [ -f "$candidate" ]; then
+      case "$(basename "$candidate")" in
+        codex-linux-update)
+          printf '%s --run' "$candidate"
+          ;;
+        codex-linux-manager|codex-linux-manager.sh)
+          printf '%s update --run' "$candidate"
+          ;;
+        *)
+          printf '%s --force' "$candidate"
+          ;;
+      esac
       return 0
     fi
   done
-  printf '%s' "codex-linux-bridge.sh --force"
+  printf '%s' "codex-linux-manager update --run"
 }
 
+run_path_command() {
+  local command_path="$1"
+  shift
+  if [ -x "$command_path" ]; then
+    "$command_path" "$@"
+  else
+    bash "$command_path" "$@"
+  fi
+}
+
+resolve_update_manager() {
+  local candidates=(
+    "$HOME/.local/bin/codex-linux-update"
+    "$HOME/.local/bin/codex-linux-manager"
+    "$HOME/.local/share/openai-codex-linux-manager/source/linux/codex-linux-manager.sh"
+    "$HOME/codex-launcher/linux/codex-linux-manager.sh"
+    "$HOME/codex-linux-launcher/linux/codex-linux-manager.sh"
+  )
+  local candidate
+  for candidate in "${candidates[@]}"; do
+    if [ -x "$candidate" ] || [ -f "$candidate" ]; then
+      printf '%s' "$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+
+resolve_bridge_update_script() {
+  local candidates=(
+    "$HOME/.local/share/openai-codex-linux-manager/source/linux/codex-linux-bridge.sh"
+    "$HOME/codex-launcher/linux/codex-linux-bridge.sh"
+    "$HOME/codex-linux-launcher/linux/codex-linux-bridge.sh"
+  )
+  local candidate
+  for candidate in "${candidates[@]}"; do
+    if [ -x "$candidate" ] || [ -f "$candidate" ]; then
+      printf '%s' "$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+
+can_prompt_for_update() {
+  [ "${CODEX_UPDATE_PROMPT:-1}" = "1" ] || return 1
+  if [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ] && [ -z "${XDG_SESSION_TYPE:-}" ]; then
+    return 1
+  fi
+  command -v zenity >/dev/null 2>&1 || command -v kdialog >/dev/null 2>&1
+}
+
+confirm_update_now() {
+  local title="$1"
+  local body="$2"
+
+  if command -v zenity >/dev/null 2>&1; then
+    zenity --question \
+      --title="$title" \
+      --width=420 \
+      --ok-label="Update" \
+      --cancel-label="Later" \
+      --text="$body"
+    return $?
+  fi
+
+  if command -v kdialog >/dev/null 2>&1; then
+    kdialog --title "$title" --yes-label "Update" --no-label "Later" --yesno "$body"
+    return $?
+  fi
+
+  return 1
+}
+
+notify_update_failure() {
+  local message="$1"
+  if command -v notify-send >/dev/null 2>&1; then
+    notify-send -a "OpenAI Codex" "Codex update failed" "$message" || true
+  fi
+  printf 'WARN: Codex update failed: %s\n' "$message" >&2
+}
+
+run_update_and_relaunch() {
+  local manager_path=""
+  local bridge_path=""
+  local update_hint=""
+
+  update_hint="$(update_command_hint)"
+  if command -v notify-send >/dev/null 2>&1; then
+    notify-send -a "OpenAI Codex" "Updating Codex" "Running update and relaunching the app." || true
+  fi
+
+  manager_path="$(resolve_update_manager || true)"
+  if [ -n "$manager_path" ]; then
+    case "$(basename "$manager_path")" in
+      codex-linux-update)
+        run_path_command "$manager_path" --run
+        return $?
+        ;;
+      *)
+        run_path_command "$manager_path" update --run
+        return $?
+        ;;
+    esac
+  fi
+
+  bridge_path="$(resolve_bridge_update_script || true)"
+  if [ -n "$bridge_path" ]; then
+    run_path_command "$bridge_path" --force
+    exec "$ROOT_DIR/run-codex.sh"
+  fi
+
+  notify_update_failure "No update tool was found. Run manually: $update_hint"
+  return 1
+}
+
+read_update_metadata() {
+  [ "${CODEX_UPDATE_CHECK:-1}" = "1" ] || return 1
+  command -v curl >/dev/null 2>&1 || return 1
+
+  local package_json="$APP_DIR/package.json"
+  [ -f "$package_json" ] || return 1
+
+  local local_version
+  local local_build
+  local feed_url
+  local appcast
+  local remote_build
+  local remote_version
+
+  local_version="$(json_string_field "version" "$package_json")"
+  local_build="$(json_string_field "codexBuildNumber" "$package_json")"
+  feed_url="$(json_string_field "codexSparkleFeedUrl" "$package_json")"
+
+  [ -n "$feed_url" ] || feed_url="https://persistent.oaistatic.com/codex-app-prod/appcast.xml"
+  [[ "$local_build" =~ ^[0-9]+$ ]] || return 1
+
+  appcast="$(curl -fsSL --connect-timeout 3 --max-time 6 "$feed_url" 2>/dev/null || true)"
+  [ -n "$appcast" ] || return 1
+
+  remote_build="$(printf '%s\n' "$appcast" | sed -n 's#.*<sparkle:version>\([0-9][0-9]*\)</sparkle:version>.*#\1#p' | head -n 1)"
+  remote_version="$(printf '%s\n' "$appcast" | sed -n 's#.*<sparkle:shortVersionString>\([^<][^<]*\)</sparkle:shortVersionString>.*#\1#p' | head -n 1)"
+
+  [[ "$remote_build" =~ ^[0-9]+$ ]] || return 1
+  [ -n "$remote_version" ] || remote_version="unknown"
+
+  printf '%s\n%s\n%s\n%s\n' "$local_version" "$local_build" "$remote_version" "$remote_build"
+}
 notify_update_available() {
   local installed_version="$1"
   local installed_build="$2"
@@ -1389,40 +1874,61 @@ notify_up_to_date() {
 }
 
 check_for_updates_once() {
-  [ "${CODEX_UPDATE_CHECK:-1}" = "1" ] || return 0
-  command -v curl >/dev/null 2>&1 || return 0
+  local -a metadata=()
+  local local_version=""
+  local local_build=""
+  local remote_version=""
+  local remote_build=""
 
-  local package_json="$APP_DIR/package.json"
-  [ -f "$package_json" ] || return 0
+  mapfile -t metadata < <(read_update_metadata)
+  [ "${#metadata[@]}" -eq 4 ] || return 0
 
-  local local_version
-  local local_build
-  local feed_url
-  local appcast
-  local remote_build
-  local remote_version
-
-  local_version="$(json_string_field "version" "$package_json")"
-  local_build="$(json_string_field "codexBuildNumber" "$package_json")"
-  feed_url="$(json_string_field "codexSparkleFeedUrl" "$package_json")"
-
-  [ -n "$feed_url" ] || feed_url="https://persistent.oaistatic.com/codex-app-prod/appcast.xml"
-  [[ "$local_build" =~ ^[0-9]+$ ]] || return 0
-
-  appcast="$(curl -fsSL --connect-timeout 3 --max-time 6 "$feed_url" 2>/dev/null || true)"
-  [ -n "$appcast" ] || return 0
-
-  remote_build="$(printf '%s\n' "$appcast" | sed -n 's#.*<sparkle:version>\([0-9][0-9]*\)</sparkle:version>.*#\1#p' | head -n 1)"
-  remote_version="$(printf '%s\n' "$appcast" | sed -n 's#.*<sparkle:shortVersionString>\([^<][^<]*\)</sparkle:shortVersionString>.*#\1#p' | head -n 1)"
-
-  [[ "$remote_build" =~ ^[0-9]+$ ]] || return 0
-  [ -n "$remote_version" ] || remote_version="unknown"
+  local_version="${metadata[0]}"
+  local_build="${metadata[1]}"
+  remote_version="${metadata[2]}"
+  remote_build="${metadata[3]}"
 
   if [ "$remote_build" -gt "$local_build" ]; then
     notify_update_available "$local_version" "$local_build" "$remote_version" "$remote_build"
   elif [ "${CODEX_UPDATE_NOTIFY_NO_UPDATES:-1}" = "1" ]; then
     notify_up_to_date "$local_version" "$local_build" "$remote_version" "$remote_build"
   fi
+}
+
+handle_prelaunch_update_prompt() {
+  can_prompt_for_update || return 1
+
+  local -a metadata=()
+  local local_version=""
+  local local_build=""
+  local remote_version=""
+  local remote_build=""
+  local title="Codex update available"
+  local body=""
+
+  mapfile -t metadata < <(read_update_metadata)
+  [ "${#metadata[@]}" -eq 4 ] || return 0
+
+  local_version="${metadata[0]}"
+  local_build="${metadata[1]}"
+  remote_version="${metadata[2]}"
+  remote_build="${metadata[3]}"
+
+  if [ "$remote_build" -le "$local_build" ]; then
+    return 0
+  fi
+
+  printf -v body 'Installed: %s (build %s)\nLatest: %s (build %s)\n\nUpdate now and relaunch Codex?' \
+    "$local_version" "$local_build" "$remote_version" "$remote_build"
+
+  if confirm_update_now "$title" "$body"; then
+    if run_update_and_relaunch; then
+      exit 0
+    fi
+    notify_update_failure "The automatic update did not finish. Continue with the current build or run: $(update_command_hint)"
+  fi
+
+  return 0
 }
 
 check_for_updates_async() {
@@ -1438,12 +1944,91 @@ if [ ! -x "$LOCAL_ELECTRON" ]; then
   fi
 fi
 
+unset ELECTRON_RUN_AS_NODE
 export ELECTRON_FORCE_IS_PACKAGED=1
 export NODE_ENV=production
 export CODEX_HOME="$ROOT_DIR"
 
-if [ -z "${CODEX_CLI_PATH:-}" ] && command -v codex >/dev/null 2>&1; then
-  export CODEX_CLI_PATH="$(command -v codex)"
+codex_cli_version() {
+  local candidate="$1"
+  local version=""
+
+  [ -n "$candidate" ] || return 1
+  [ -x "$candidate" ] || return 1
+
+  version="$("$candidate" --version 2>/dev/null | sed -n 's/.* \([0-9][0-9.]*\).*/\1/p' | head -n 1 || true)"
+  [ -n "$version" ] || return 1
+
+  printf '%s' "$version"
+}
+
+version_gt() {
+  local left="$1"
+  local right="$2"
+  [ "$left" != "$right" ] && [ "$(printf '%s\n%s\n' "$left" "$right" | sort -V | tail -n 1)" = "$left" ]
+}
+
+resolve_codex_cli_path() {
+  local -a candidates=()
+  local -A seen=()
+  local npm_bin=""
+  local prefix=""
+  local nvm_root=""
+  local candidate=""
+  local version=""
+  local best_path=""
+  local best_version=""
+
+  if command -v codex >/dev/null 2>&1; then
+    candidates+=("$(command -v codex)")
+  fi
+
+  if command -v npm >/dev/null 2>&1; then
+    prefix="$(npm config get prefix 2>/dev/null || true)"
+    if [ -n "$prefix" ] && [ "$prefix" != "undefined" ]; then
+      candidates+=("$prefix/bin/codex")
+      candidates+=("$prefix/lib/node_modules/@openai/codex/bin/codex.js")
+    fi
+
+    npm_bin="$(dirname "$(command -v npm)")"
+    candidates+=("$npm_bin/codex")
+  fi
+
+  for nvm_root in "$HOME/.config/nvm/versions/node" "$HOME/.nvm/versions/node"; do
+    [ -d "$nvm_root" ] || continue
+    while IFS= read -r candidate; do
+      [ -n "$candidate" ] && candidates+=("$candidate")
+    done < <(find "$nvm_root" \( -path '*/bin/codex' -o -path '*/lib/node_modules/@openai/codex/bin/codex.js' \) -print 2>/dev/null)
+  done
+
+  candidates+=("/usr/local/bin/codex")
+  candidates+=("/usr/bin/codex")
+  candidates+=("/usr/lib/node_modules/@openai/codex/bin/codex.js")
+
+  for candidate in "${candidates[@]}"; do
+    [ -n "$candidate" ] || continue
+    if [ -n "${seen[$candidate]+x}" ]; then
+      continue
+    fi
+    seen[$candidate]=1
+
+    version="$(codex_cli_version "$candidate" || true)"
+    [ -n "$version" ] || continue
+
+    if [ -z "$best_version" ] || version_gt "$version" "$best_version"; then
+      best_version="$version"
+      best_path="$candidate"
+    fi
+  done
+
+  [ -n "$best_path" ] && printf '%s' "$best_path"
+}
+
+if [ -z "${CODEX_CLI_PATH:-}" ]; then
+  resolved_codex_cli="$(resolve_codex_cli_path || true)"
+  if [ -n "$resolved_codex_cli" ]; then
+    export CODEX_CLI_PATH="$resolved_codex_cli"
+  fi
 fi
 
 if [ -z "${CODEX_VSCODE_PATH:-}" ]; then
@@ -1461,9 +2046,17 @@ fi
 auto_heal_open_targets() {
   [ "${CODEX_PATCH_AUTO_HEAL:-1}" = "1" ] || return 0
 
-  local main_bundle="$APP_DIR/.vite/build/main.js"
-  [ -f "$main_bundle" ] || return 0
+  local -a main_bundles=()
+  local main_bundle
+  if [ -d "$APP_DIR/.vite/build" ]; then
+    while IFS= read -r main_bundle; do
+      main_bundles+=("$main_bundle")
+    done < <(find "$APP_DIR/.vite/build" -maxdepth 1 -type f \( -name 'main.js' -o -name 'main-*.js' \) -print | sort)
+  fi
 
+  [ "${#main_bundles[@]}" -gt 0 ] || return 0
+
+  for main_bundle in "${main_bundles[@]}"; do
   node - <<'NODE' "$main_bundle"
 const fs = require("node:fs");
 
@@ -1480,6 +2073,145 @@ function applyRegex(re, replacement) {
   return true;
 }
 
+function applyExact(from, to) {
+  if (!source.includes(from)) return false;
+  source = source.replace(from, to);
+  return true;
+}
+
+applyExact(
+  'function i6({id:e,label:t,icon:n,darwinDetect:r,win32Detect:i,darwinEnv:a,darwinArgs:o}){return{id:e,platforms:{darwin:r?{label:t,icon:n,kind:`editor`,detect:r,env:a,args:o??e6}:void 0,win32:i?{label:t,icon:n,kind:`editor`,detect:i,args:e6}:void 0}}}',
+  'function i6({id:e,label:t,icon:n,darwinDetect:r,win32Detect:i,linuxDetect:l,darwinEnv:a,darwinArgs:o,linuxEnv:s,linuxArgs:c,linuxOpen:u}){return{id:e,platforms:{darwin:r?{label:t,icon:n,kind:`editor`,detect:r,env:a,args:o??e6}:void 0,win32:i?{label:t,icon:n,kind:`editor`,detect:i,args:e6}:void 0,linux:l?{label:t,icon:n,kind:`editor`,detect:l,env:s,args:c??e6,open:u}:void 0}}}'
+);
+
+applyExact(
+  'const W8=i6({id:`vscode`,label:`VS Code`,icon:`apps/vscode.png`,darwinDetect:()=>Z3([`/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code`,`/Applications/Code.app/Contents/Resources/app/bin/code`]),win32Detect:G8});',
+  'const W8=i6({id:`vscode`,label:`VS Code`,icon:`apps/vscode.png`,darwinDetect:()=>Z3([`/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code`,`/Applications/Code.app/Contents/Resources/app/bin/code`]),win32Detect:G8,linuxDetect:__codexVSCodeLinuxDetect,linuxArgs:__codexVSCodeLinuxArgs,linuxOpen:__codexVSCodeLinuxOpen});'
+);
+
+applyExact(
+  'const K8=i6({id:`vscodeInsiders`,label:`VS Code Insiders`,icon:`apps/vscode-insiders.png`,darwinDetect:()=>Z3([`/Applications/Visual Studio Code - Insiders.app/Contents/Resources/app/bin/code`,`/Applications/Code - Insiders.app/Contents/Resources/app/bin/code`]),win32Detect:q8});',
+  'const K8=i6({id:`vscodeInsiders`,label:`VS Code Insiders`,icon:`apps/vscode-insiders.png`,darwinDetect:()=>Z3([`/Applications/Visual Studio Code - Insiders.app/Contents/Resources/app/bin/code`,`/Applications/Code - Insiders.app/Contents/Resources/app/bin/code`]),win32Detect:q8,linuxDetect:__codexVSCodeInsidersLinuxDetect,linuxArgs:__codexVSCodeLinuxArgs,linuxOpen:__codexVSCodeLinuxOpen});'
+);
+
+if (!source.includes('function __codexVSCodeLinuxDetect()')) {
+  applyExact(
+    'function q8(){return k6({pathCommand:m6(`code-insiders`),executableName:`Code - Insiders.exe`,installDirName:`Microsoft VS Code Insiders`})}',
+    'function q8(){return k6({pathCommand:m6(`code-insiders`),executableName:`Code - Insiders.exe`,installDirName:`Microsoft VS Code Insiders`})}function __codexVSCodeLinuxDetect(){const e=process.env.CODEX_VSCODE_PATH?.trim();if(e&&(0,f.existsSync)(e))return e;const t=[m6(`code`),m6(`codium`),`/usr/bin/code`,`/usr/local/bin/code`,`/usr/share/code/bin/code`,`/opt/visual-studio-code/bin/code`,`/usr/bin/codium`,`/usr/local/bin/codium`,`/usr/share/codium/bin/codium`,`/opt/visual-studio-codium/bin/codium`,`/snap/bin/code`,`/snap/bin/codium`,`${process.env.HOME??""}/.local/bin/code`,`${process.env.HOME??""}/.local/bin/codium`,`${process.env.HOME??""}/.local/share/flatpak/exports/bin/com.visualstudio.code`,`${process.env.HOME??""}/.local/share/flatpak/exports/bin/com.vscodium.codium`,`/var/lib/flatpak/exports/bin/com.visualstudio.code`,`/var/lib/flatpak/exports/bin/com.vscodium.codium`].filter(Boolean);for(const n of t)if((0,f.existsSync)(n))return n;return null}function __codexVSCodeInsidersLinuxDetect(){const e=process.env.CODEX_VSCODE_INSIDERS_PATH?.trim();if(e&&(0,f.existsSync)(e))return e;const t=[m6(`code-insiders`),m6(`codium-insiders`),`/usr/bin/code-insiders`,`/usr/local/bin/code-insiders`,`/snap/bin/code-insiders`,`${process.env.HOME??""}/.local/bin/code-insiders`,`${process.env.HOME??""}/.local/share/flatpak/exports/bin/com.visualstudio.code-insiders`,`/var/lib/flatpak/exports/bin/com.visualstudio.code-insiders`].filter(Boolean);for(const n of t)if((0,f.existsSync)(n))return n;return null}function __codexVSCodeLinuxArgs(e,t){return t?[`--goto`,`${e}:${t.line}:${t.column}`]:[e]}async function __codexVSCodeLinuxOpen({command:e,path:t,location:n}){const r=__codexVSCodeLinuxArgs(t,n);try{await v6(e,r)}catch{await v6(e,[t])}}'
+  );
+}
+
+applyExact(
+  'const n8=r6({id:`fileManager`,label:`Finder`,icon:`apps/finder.png`,kind:`fileManager`,darwin:{detect:()=>`open`,args:e=>g6(e)},win32:{label:`File Explorer`,icon:`apps/file-explorer.png`,detect:r8,args:e=>g6(e),open:async({path:e})=>i8(e)}});',
+  'const n8=r6({id:`fileManager`,label:`Finder`,icon:`apps/finder.png`,kind:`fileManager`,darwin:{detect:()=>`open`,args:e=>g6(e)},win32:{label:`File Explorer`,icon:`apps/file-explorer.png`,detect:r8,args:e=>g6(e),open:async({path:e})=>i8(e)},linux:{label:`File Manager`,icon:`apps/file-explorer.png`,detect:__codexFileManagerLinuxDetect,args:e=>__codexFileManagerLinuxArgs(e)}});'
+);
+
+if (!source.includes('function __codexFileManagerLinuxDetect()')) {
+  applyExact(
+    'function a8(e){let t=e;for(;;){if((0,f.existsSync)(t))return t;let e=(0,p.dirname)(t);if(e===t)return null;t=e}}',
+    'function a8(e){let t=e;for(;;){if((0,f.existsSync)(t))return t;let e=(0,p.dirname)(t);if(e===t)return null;t=e}}function __codexFileManagerLinuxDetect(){return process.platform===`linux`?`xdg-open`:null}function __codexFileManagerLinuxArgs(e){const t=a8(e)??e;try{return[(0,f.existsSync)(t)&&(0,f.statSync)(t).isDirectory()?t:(0,p.dirname)(t)]}catch{return[(0,p.dirname)(t)]}}'
+  );
+}
+
+applyExact(
+  'function Ml({id:e,label:t,icon:n,darwinDetect:r,win32Detect:i,darwinEnv:a,darwinArgs:o,hidden:s}){return{id:e,platforms:{darwin:r?{label:t,icon:n,kind:`editor`,hidden:s,detect:r,env:a,args:o??Nl,supportsSsh:!0}:void 0,win32:i?{label:t,icon:n,kind:`editor`,hidden:s,detect:i,args:Nl,supportsSsh:!0}:void 0}}}',
+  'function Ml({id:e,label:t,icon:n,darwinDetect:r,win32Detect:i,linuxDetect:c,darwinEnv:a,darwinArgs:o,linuxEnv:l,linuxArgs:u,linuxOpen:d,hidden:s}){return{id:e,platforms:{darwin:r?{label:t,icon:n,kind:`editor`,hidden:s,detect:r,env:a,args:o??Nl,supportsSsh:!0}:void 0,win32:i?{label:t,icon:n,kind:`editor`,hidden:s,detect:i,args:Nl,supportsSsh:!0}:void 0,linux:c?{label:t,icon:n,kind:`editor`,hidden:s,detect:c,env:l,args:u??o??Nl,open:d,supportsSsh:!0}:void 0}}}'
+);
+
+applyExact(
+  'function Ew({id:e,label:t,icon:n,darwinDetect:r,win32Detect:i,darwinEnv:a,darwinArgs:o,hidden:s}){return{id:e,platforms:{darwin:r?{label:t,icon:n,kind:`editor`,hidden:s,detect:r,env:a,args:o??Dw,supportsSsh:!0}:void 0,win32:i?{label:t,icon:n,kind:`editor`,hidden:s,detect:i,args:Dw,supportsSsh:!0}:void 0}}}',
+  'function Ew({id:e,label:t,icon:n,darwinDetect:r,win32Detect:i,linuxDetect:c,darwinEnv:a,darwinArgs:o,linuxEnv:l,linuxArgs:u,linuxOpen:d,hidden:s}){return{id:e,platforms:{darwin:r?{label:t,icon:n,kind:`editor`,hidden:s,detect:r,env:a,args:o??Dw,supportsSsh:!0}:void 0,win32:i?{label:t,icon:n,kind:`editor`,hidden:s,detect:i,args:Dw,supportsSsh:!0}:void 0,linux:c?{label:t,icon:n,kind:`editor`,hidden:s,detect:c,env:l,args:u??o??Dw,open:d,supportsSsh:!0}:void 0}}}'
+);
+
+applyExact(
+  'function _C({id:e,label:t,icon:n,darwinDetect:r,win32Detect:i,darwinEnv:a,darwinArgs:o,hidden:s}){return{id:e,platforms:{darwin:r?{label:t,icon:n,kind:`editor`,hidden:s,detect:r,env:a,args:o??vC,supportsSsh:!0}:void 0,win32:i?{label:t,icon:n,kind:`editor`,hidden:s,detect:i,args:vC,supportsSsh:!0}:void 0}}}',
+  'function _C({id:e,label:t,icon:n,darwinDetect:r,win32Detect:i,linuxDetect:c,darwinEnv:a,darwinArgs:o,linuxEnv:l,linuxArgs:u,linuxOpen:d,hidden:s}){return{id:e,platforms:{darwin:r?{label:t,icon:n,kind:`editor`,hidden:s,detect:r,env:a,args:o??vC,supportsSsh:!0}:void 0,win32:i?{label:t,icon:n,kind:`editor`,hidden:s,detect:i,args:vC,supportsSsh:!0}:void 0,linux:c?{label:t,icon:n,kind:`editor`,hidden:s,detect:c,env:l,args:u??o??vC,open:d,supportsSsh:!0}:void 0}}}'
+);
+
+applyExact(
+  'function Pu({id:e,label:t,icon:n,toolboxTarget:r,macExecutable:i,windowsPathCommands:a,windowsInstallDirPrefixes:o,windowsInstallExecutables:s,windowsFallbackPaths:c}){return{id:e,platforms:{darwin:{label:t,icon:n,kind:`editor`,detect:()=>Ru(r,[`/Applications/${t}.app/Contents/MacOS/${i}`],t,i),args:Vu},win32:a&&o&&s?{label:t,icon:n,kind:`editor`,detect:()=>zu({pathCommands:a,installDirPrefixes:o,installExecutables:s,fallbackPaths:c}),args:Vu}:void 0}}}',
+  'function Pu({id:e,label:t,icon:n,toolboxTarget:r,macExecutable:i,windowsPathCommands:a,windowsInstallDirPrefixes:o,windowsInstallExecutables:s,windowsFallbackPaths:c}){return{id:e,platforms:{darwin:{label:t,icon:n,kind:`editor`,detect:()=>Ru(r,[`/Applications/${t}.app/Contents/MacOS/${i}`],t,i),args:Vu},win32:a&&o&&s?{label:t,icon:n,kind:`editor`,detect:()=>zu({pathCommands:a,installDirPrefixes:o,installExecutables:s,fallbackPaths:c}),args:Vu}:void 0,linux:{label:t,icon:n,kind:`editor`,detect:()=>__codexLinuxJetBrainsDetect(r,i,a),args:Vu}}}}'
+);
+
+if (!source.includes('function __codexLinuxFindOpenTarget(')) {
+  applyExact(
+    'wd=t.Or(`open-in-targets`);function Td(e){return Cd.flatMap(t=>{let n=t.platforms[e];return n?[{id:t.id,...n}]:[]})}',
+    'wd=t.Or(`open-in-targets`);function __codexLinuxWhich(e){const t=require(`node:child_process`),n=require(`node:fs`);for(const r of e){if(!r)continue;try{const e=t.spawnSync(`which`,[r],{encoding:`utf8`,timeout:1e3}),i=e.stdout?.trim();if(e.status===0&&i&&n.existsSync(i))return i}catch{}}return null}function __codexLinuxFindOpenTarget(e,t,n){const r=require(`node:fs`),i=typeof e===`string`&&e.length>0?process.env[e]?.trim()??``:``;if(i&&r.existsSync(i))return i;for(const e of t??[])if(e&&r.existsSync(e))return e;return __codexLinuxWhich(n??[])}function __codexLinuxJetBrainsDetect(e,t,n){const r=Array.from(new Set([...(n??[]),t].filter(Boolean).map(e=>e.replace(/64\\.exe$/i,``).replace(/\\.exe$/i,``))));const i=process.env.HOME??``,a=r.flatMap(t=>[`${i}/.local/share/JetBrains/Toolbox/scripts/${t}`,`${i}/.local/bin/${t}`,`${i}/bin/${t}`,`/usr/local/bin/${t}`,`/usr/bin/${t}`,`/opt/${t}/bin/${t}`,`/opt/${t}/bin/${t}.sh`]);return __codexLinuxFindOpenTarget(``,a,r)}function Td(e){return Cd.flatMap(t=>{let n=t.platforms[e];return n?[{id:t.id,...n}]:[]})}'
+  );
+}
+
+if (!source.includes('function __codexLinuxFindOpenTarget(')) {
+  applyExact(
+    'function hC({label:e,icon:t,kind:n,platform:r})',
+    'function __codexLinuxWhich(e){const t=require(`node:child_process`),n=require(`node:fs`);for(const r of e){if(!r)continue;try{const e=t.spawnSync(`which`,[r],{encoding:`utf8`,timeout:1e3}),i=e.stdout?.trim();if(e.status===0&&i&&n.existsSync(i))return i}catch{}}return null}function __codexLinuxFindOpenTarget(e,t,n){const r=require(`node:fs`),i=typeof e===`string`&&e.length>0?process.env[e]?.trim()??``:``;if(i&&r.existsSync(i))return i;for(const e of t??[])if(e&&r.existsSync(e))return e;return __codexLinuxWhich(n??[])}function __codexLinuxJetBrainsDetect(e,t,n){const r=Array.from(new Set([...(n??[]),t].filter(Boolean).map(e=>e.replace(/64\\.exe$/i,``).replace(/\\.exe$/i,``))));const i=process.env.HOME??``,a=r.flatMap(t=>[`${i}/.local/share/JetBrains/Toolbox/scripts/${t}`,`${i}/.local/bin/${t}`,`${i}/bin/${t}`,`/usr/local/bin/${t}`,`/usr/bin/${t}`,`/opt/${t}/bin/${t}`,`/opt/${t}/bin/${t}.sh`]);return __codexLinuxFindOpenTarget(``,a,r)}function hC({label:e,icon:t,kind:n,platform:r})'
+  );
+}
+
+if (!source.includes('function __codexLinuxFindOpenTarget(')) {
+  const platformWrapperRe = /function ([A-Za-z_$][\w$]*)\(\{label:([A-Za-z_$][\w$]*),icon:([A-Za-z_$][\w$]*),kind:([A-Za-z_$][\w$]*),platform:([A-Za-z_$][\w$]*)\}\)\{return\{label:\5\.label\?\?\2,icon:\5\.icon\?\?\3,kind:\5\.kind\?\?\4,hidden:\5\.hidden,detect:\5\.detect,iconPath:\5\.iconPath,args:\5\.args,env:\5\.env,open:\5\.open\}\}/;
+  applyRegex(
+    platformWrapperRe,
+    (_, fnName, labelVar, iconVar, kindVar, platformVar) =>
+      `function __codexLinuxWhich(e){const t=require(\`node:child_process\`),n=require(\`node:fs\`);for(const r of e){if(!r)continue;try{const e=t.spawnSync(\`which\`,[r],{encoding:\`utf8\`,timeout:1e3}),i=e.stdout?.trim();if(e.status===0&&i&&n.existsSync(i))return i}catch{}}return null}function __codexLinuxFindOpenTarget(e,t,n){const r=require(\`node:fs\`),i=typeof e===\`string\`&&e.length>0?process.env[e]?.trim()??\`\`:\`\`;if(i&&r.existsSync(i))return i;for(const e of t??[])if(e&&r.existsSync(e))return e;return __codexLinuxWhich(n??[])}function __codexLinuxJetBrainsDetect(e,t,n){const r=Array.from(new Set([...(n??[]),t].filter(Boolean).map(e=>e.replace(/64\\\\.exe$/i,\`\`).replace(/\\\\.exe$/i,\`\`))));const i=process.env.HOME??\`\`,a=r.flatMap(t=>[\`\${i}/.local/share/JetBrains/Toolbox/scripts/\${t}\`,\`\${i}/.local/bin/\${t}\`,\`\${i}/bin/\${t}\`,\`/usr/local/bin/\${t}\`,\`/usr/bin/\${t}\`,\`/opt/\${t}/bin/\${t}\`,\`/opt/\${t}/bin/\${t}.sh\`]);return __codexLinuxFindOpenTarget(\`\`,a,r)}function ${fnName}({label:${labelVar},icon:${iconVar},kind:${kindVar},platform:${platformVar}}){return{label:${platformVar}.label??${labelVar},icon:${platformVar}.icon??${iconVar},kind:${platformVar}.kind??${kindVar},hidden:${platformVar}.hidden,detect:${platformVar}.detect,iconPath:${platformVar}.iconPath,args:${platformVar}.args,env:${platformVar}.env,open:${platformVar}.open}}`
+  );
+}
+
+if (!source.includes('function __codexLinuxAugmentOpenTargets(')) {
+  const linuxTargetListRe = /var ([A-Za-z_$][\w$]*)=bE\(process\.platform\),([A-Za-z_$][\w$]*)=jE\(\1\),([A-Za-z_$][\w$]*)=new Set\(\1\.filter\(e=>e\.kind===`editor`\)\.map\(e=>e\.id\)\),([A-Za-z_$][\w$]*)=null,([A-Za-z_$][\w$]*)=null;/;
+  applyRegex(
+    linuxTargetListRe,
+    (_, targetListVar, serializedVar, editorSetVar, detectedVar, cachedVar) =>
+      `function __codexLinuxGotoArgs(e,t){return t?[\`--goto\`,\`\${e}:\${t.line}:\${t.column}\`]:[e]}function __codexLinuxColonArgs(e,t){return t?[\`\${e}:\${t.line}:\${t.column}\`]:[e]}function __codexLinuxJetBrainsArgs(e,t){return t?[\`--line\`,t.line.toString(),\`--column\`,t.column.toString(),e]:[e]}function __codexLinuxNearestExistingPath(e){let t=e;for(;;){if(require(\`node:fs\`).existsSync(t))return t;let n=require(\`node:path\`).dirname(t);if(n===t)return e;t=n}}function __codexLinuxFileManagerArgs(e){const t=__codexLinuxNearestExistingPath(e);try{return[require(\`node:fs\`).existsSync(t)&&require(\`node:fs\`).statSync(t).isDirectory()?t:require(\`node:path\`).dirname(t)]}catch{return[require(\`node:path\`).dirname(t)]}}function __codexLinuxAugmentOpenTargets(e){if(process.platform!==\`linux\`)return e;const t=t=>{const n=e.findIndex(e=>e.id===t.id);n===-1?e.push(t):e[n]={...e[n],...t}};t({id:\`fileManager\`,label:\`File Manager\`,icon:\`apps/file-explorer.png\`,kind:\`fileManager\`,detect:()=>__codexLinuxFindOpenTarget(\`\`,[\`/usr/bin/xdg-open\`,\`/usr/local/bin/xdg-open\`],[\`xdg-open\`]),args:__codexLinuxFileManagerArgs});t({id:\`cursor\`,label:\`Cursor\`,icon:\`apps/cursor.png\`,kind:\`editor\`,detect:()=>__codexLinuxFindOpenTarget(\`CODEX_CURSOR_PATH\`,[\`/usr/bin/cursor\`,\`/usr/local/bin/cursor\`,\`/opt/Cursor/cursor\`,\`/opt/cursor/cursor\`,\`/snap/bin/cursor\`,\`\${process.env.HOME??""}/.local/bin/cursor\`,\`\${process.env.HOME??""}/Applications/Cursor.AppImage\`,\`\${process.env.HOME??""}/Applications/cursor.appimage\`],[\`cursor\`]),args:__codexLinuxGotoArgs,supportsSsh:!0});t({id:\`zed\`,label:\`Zed\`,icon:\`apps/zed.png\`,kind:\`editor\`,detect:()=>__codexLinuxFindOpenTarget(\`CODEX_ZED_PATH\`,[\`/usr/bin/zeditor\`,\`/usr/local/bin/zeditor\`,\`/usr/bin/zed\`,\`/usr/local/bin/zed\`,\`/snap/bin/zed\`,\`\${process.env.HOME??""}/.local/bin/zeditor\`,\`\${process.env.HOME??""}/.local/bin/zed\`],[\`zeditor\`,\`zed\`]),args:__codexLinuxColonArgs,supportsSsh:!0});t({id:\`sublimeText\`,label:\`Sublime Text\`,icon:\`apps/sublime-text.png\`,kind:\`editor\`,detect:()=>__codexLinuxFindOpenTarget(\`CODEX_SUBLIME_TEXT_PATH\`,[\`/opt/sublime_text/sublime_text\`,\`/usr/bin/subl\`,\`/usr/bin/sublime_text\`,\`/usr/local/bin/subl\`,\`/usr/local/bin/sublime_text\`,\`\${process.env.HOME??""}/.local/bin/subl\`,\`\${process.env.HOME??""}/.local/bin/sublime_text\`],[\`subl\`,\`sublime_text\`]),args:__codexLinuxColonArgs,supportsSsh:!0});for(const[n,r,i,a,o]of[[\`androidStudio\`,\`Android Studio\`,\`apps/android-studio.png\`,\`studio\`,[\`studio64\`,\`studio\`]],[\`intellij\`,\`IntelliJ IDEA\`,\`apps/intellij.png\`,\`idea\`,[\`idea64\`,\`idea\`]],[\`rider\`,\`Rider\`,\`apps/rider.png\`,\`rider\`,[\`rider64\`,\`rider\`]],[\`goland\`,\`GoLand\`,\`apps/goland.png\`,\`goland\`,[\`goland\`]],[\`rustrover\`,\`RustRover\`,\`apps/rustrover.png\`,\`rustrover\`,[\`rustrover\`]],[\`pycharm\`,\`PyCharm\`,\`apps/pycharm.png\`,\`pycharm\`,[\`pycharm64\`,\`pycharm\`]],[\`webstorm\`,\`WebStorm\`,\`apps/webstorm.svg\`,\`webstorm\`,[\`webstorm64\`,\`webstorm\`]],[\`phpstorm\`,\`PhpStorm\`,\`apps/phpstorm.png\`,\`phpstorm\`,[\`phpstorm64\`,\`phpstorm\`]]])t({id:n,label:r,icon:i,kind:\`editor\`,detect:()=>__codexLinuxJetBrainsDetect(n,a,o),args:__codexLinuxJetBrainsArgs,supportsSsh:!0});return e}var ${targetListVar}=bE(process.platform);process.platform===\`linux\`&&__codexLinuxAugmentOpenTargets(${targetListVar});var ${serializedVar}=jE(${targetListVar}),${editorSetVar}=new Set(${targetListVar}.filter(e=>e.kind===\`editor\`).map(e=>e.id)),${detectedVar}=null,${cachedVar}=null;`
+  );
+}
+
+const fileManagerFallbackRe = /function ([A-Za-z_$][\w$]*)\(\{target:([A-Za-z_$][\w$]*),hasExplicitTarget:([A-Za-z_$][\w$]*),allowPlatformFallback:([A-Za-z_$][\w$]*)=!0,platform:([A-Za-z_$][\w$]*)\}\)\{return \2\|\|\(!\3&&\4&&\5===`win32`\?`fileManager`:null\)\}/;
+applyRegex(
+  fileManagerFallbackRe,
+  (_, fnName, targetVar, explicitVar, fallbackVar, platformVar) =>
+    `function ${fnName}({target:${targetVar},hasExplicitTarget:${explicitVar},allowPlatformFallback:${fallbackVar}=!0,platform:${platformVar}}){return ${targetVar}||(!${explicitVar}&&${fallbackVar}&&(${platformVar}===\`win32\`||${platformVar}===\`linux\`)?\`fileManager\`:null)}`
+);
+
+applyExact(
+  'var td=Ml({id:`vscode`,label:`VS Code`,icon:`apps/vscode.png`,darwinDetect:()=>Gc([`/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code`,`/Applications/Code.app/Contents/Resources/app/bin/code`]),win32Detect:nd});',
+  'var td=Ml({id:`vscode`,label:`VS Code`,icon:`apps/vscode.png`,darwinDetect:()=>Gc([`/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code`,`/Applications/Code.app/Contents/Resources/app/bin/code`]),win32Detect:nd,linuxDetect:()=>__codexLinuxFindOpenTarget(`CODEX_VSCODE_PATH`,[`/usr/bin/code`,`/usr/local/bin/code`,`/usr/share/code/bin/code`,`/opt/visual-studio-code/bin/code`,`/usr/bin/codium`,`/usr/local/bin/codium`,`/usr/share/codium/bin/codium`,`/opt/visual-studio-codium/bin/codium`,`/snap/bin/code`,`/snap/bin/codium`,`${process.env.HOME??""}/.local/bin/code`,`${process.env.HOME??""}/.local/bin/codium`,`${process.env.HOME??""}/.local/share/flatpak/exports/bin/com.visualstudio.code`,`${process.env.HOME??""}/.local/share/flatpak/exports/bin/com.vscodium.codium`,`/var/lib/flatpak/exports/bin/com.visualstudio.code`,`/var/lib/flatpak/exports/bin/com.vscodium.codium`],[`code`,`codium`])});'
+);
+
+applyExact(
+  'var rd=Ml({id:`vscodeInsiders`,label:`VS Code Insiders`,icon:`apps/vscode-insiders.png`,darwinDetect:()=>Gc([`/Applications/Visual Studio Code - Insiders.app/Contents/Resources/app/bin/code`,`/Applications/Code - Insiders.app/Contents/Resources/app/bin/code`]),win32Detect:id});',
+  'var rd=Ml({id:`vscodeInsiders`,label:`VS Code Insiders`,icon:`apps/vscode-insiders.png`,darwinDetect:()=>Gc([`/Applications/Visual Studio Code - Insiders.app/Contents/Resources/app/bin/code`,`/Applications/Code - Insiders.app/Contents/Resources/app/bin/code`]),win32Detect:id,linuxDetect:()=>__codexLinuxFindOpenTarget(`CODEX_VSCODE_INSIDERS_PATH`,[`/usr/bin/code-insiders`,`/usr/local/bin/code-insiders`,`/snap/bin/code-insiders`,`${process.env.HOME??""}/.local/bin/code-insiders`,`${process.env.HOME??""}/.local/share/flatpak/exports/bin/com.visualstudio.code-insiders`,`/var/lib/flatpak/exports/bin/com.visualstudio.code-insiders`],[`code-insiders`,`codium-insiders`])});'
+);
+
+applyExact(
+  'var au=Ml({id:`cursor`,label:`Cursor`,icon:`apps/cursor.png`,darwinDetect:()=>su()?.electronBin??null,win32Detect:cu,darwinEnv:()=>{let e={...process.env};return e.VSCODE_NODE_OPTIONS=e.NODE_OPTIONS,e.VSCODE_NODE_REPL_EXTERNAL_MODULE=e.NODE_REPL_EXTERNAL_MODULE,delete e.NODE_OPTIONS,delete e.NODE_REPL_EXTERNAL_MODULE,e.ELECTRON_RUN_AS_NODE=`1`,e},darwinArgs:(...e)=>{let t=su();if(!t)throw Error(`Cursor CLI entrypoint not available`);return[t.cliJs,...ou(...e)]}}),',
+  'var au=Ml({id:`cursor`,label:`Cursor`,icon:`apps/cursor.png`,darwinDetect:()=>su()?.electronBin??null,win32Detect:cu,linuxDetect:()=>__codexLinuxFindOpenTarget(`CODEX_CURSOR_PATH`,[`/usr/bin/cursor`,`/usr/local/bin/cursor`,`/opt/Cursor/cursor`,`/opt/cursor/cursor`,`/snap/bin/cursor`,`${process.env.HOME??""}/.local/bin/cursor`,`${process.env.HOME??""}/Applications/Cursor.AppImage`,`${process.env.HOME??""}/Applications/cursor.appimage`],[`cursor`]),darwinEnv:()=>{let e={...process.env};return e.VSCODE_NODE_OPTIONS=e.NODE_OPTIONS,e.VSCODE_NODE_REPL_EXTERNAL_MODULE=e.NODE_REPL_EXTERNAL_MODULE,delete e.NODE_OPTIONS,delete e.NODE_REPL_EXTERNAL_MODULE,e.ELECTRON_RUN_AS_NODE=`1`,e},darwinArgs:(...e)=>{let t=su();if(!t)throw Error(`Cursor CLI entrypoint not available`);return[t.cliJs,...ou(...e)]}}),'
+);
+
+applyExact(
+  'od=Ml({id:`windsurf`,label:`Windsurf`,icon:`apps/windsurf.png`,darwinDetect:()=>Gc([`/Applications/Windsurf.app/Contents/Resources/app/bin/windsurf`])}),',
+  'od=Ml({id:`windsurf`,label:`Windsurf`,icon:`apps/windsurf.png`,darwinDetect:()=>Gc([`/Applications/Windsurf.app/Contents/Resources/app/bin/windsurf`]),linuxDetect:()=>__codexLinuxFindOpenTarget(`CODEX_WINDSURF_PATH`,[`/usr/bin/windsurf`,`/usr/local/bin/windsurf`,`/opt/Windsurf/windsurf`,`/opt/windsurf/windsurf`,`/snap/bin/windsurf`,`${process.env.HOME??""}/.local/bin/windsurf`,`${process.env.HOME??""}/Applications/Windsurf.AppImage`,`${process.env.HOME??""}/Applications/windsurf.appimage`],[`windsurf`])}),'
+);
+
+applyExact(
+  'Pl=Ml({id:`antigravity`,label:`Antigravity`,icon:`apps/antigravity.png`,darwinDetect:()=>Gc([`/Applications/Antigravity.app/Contents/Resources/app/bin/antigravity`]),win32Detect:Fl});',
+  'Pl=Ml({id:`antigravity`,label:`Antigravity`,icon:`apps/antigravity.png`,darwinDetect:()=>Gc([`/Applications/Antigravity.app/Contents/Resources/app/bin/antigravity`]),win32Detect:Fl,linuxDetect:()=>__codexLinuxFindOpenTarget(`CODEX_ANTIGRAVITY_PATH`,[`/usr/bin/antigravity`,`/usr/local/bin/antigravity`,`/snap/bin/antigravity`,`${process.env.HOME??""}/.local/bin/antigravity`],[`antigravity`])});'
+);
+
+applyExact(
+  'var lu=jl({id:`fileManager`,label:`Finder`,icon:`apps/finder.png`,kind:`fileManager`,darwin:{detect:()=>`open`,args:e=>rl(e)},win32:{label:`File Explorer`,icon:`apps/file-explorer.png`,detect:uu,args:e=>rl(e),open:async({path:e})=>du(e)}});',
+  'var lu=jl({id:`fileManager`,label:`Finder`,icon:`apps/finder.png`,kind:`fileManager`,darwin:{detect:()=>`open`,args:e=>rl(e)},win32:{label:`File Explorer`,icon:`apps/file-explorer.png`,detect:uu,args:e=>rl(e),open:async({path:e})=>du(e)},linux:{label:`File Manager`,icon:`apps/file-explorer.png`,detect:()=>__codexLinuxFindOpenTarget(``,[`/usr/bin/xdg-open`,`/usr/local/bin/xdg-open`],[`xdg-open`]),args:e=>[(function(t){let n=t;for(;;){if(require(`node:fs`).existsSync(n))return n;let e=require(`node:path`).dirname(n);if(e===n)return t;n=e}})(e)]}});'
+);
+
+applyExact(
+  'var Uu=jl({id:`sublimeText`,label:`Sublime Text`,icon:`apps/sublime-text.png`,kind:`editor`,darwin:{detect:Wu,args:Hu},win32:{detect:Gu,args:Hu}});',
+  'var Uu=jl({id:`sublimeText`,label:`Sublime Text`,icon:`apps/sublime-text.png`,kind:`editor`,darwin:{detect:Wu,args:Hu},win32:{detect:Gu,args:Hu},linux:{detect:()=>__codexLinuxFindOpenTarget(`CODEX_SUBLIME_TEXT_PATH`,[`/opt/sublime_text/sublime_text`,`/usr/bin/subl`,`/usr/bin/sublime_text`,`/usr/local/bin/subl`,`/usr/local/bin/sublime_text`,`${process.env.HOME??""}/.local/bin/subl`,`${process.env.HOME??""}/.local/bin/sublime_text`],[`subl`,`sublime_text`]),args:Hu}});'
+);
+
+applyExact(
+  'var _d={id:`zed`,platforms:{darwin:{label:`Zed`,icon:`apps/zed.png`,kind:`editor`,detect:vd,args:Hu,open:async({command:e,path:t,location:n})=>{await Sd(e,t,n)}},win32:{label:`Zed`,icon:`apps/zed.png`,kind:`editor`,detect:yd,args:Hu}}};',
+  'var _d={id:`zed`,platforms:{darwin:{label:`Zed`,icon:`apps/zed.png`,kind:`editor`,detect:vd,args:Hu,open:async({command:e,path:t,location:n})=>{await Sd(e,t,n)}},win32:{label:`Zed`,icon:`apps/zed.png`,kind:`editor`,detect:yd,args:Hu},linux:{label:`Zed`,icon:`apps/zed.png`,kind:`editor`,detect:()=>__codexLinuxFindOpenTarget(`CODEX_ZED_PATH`,[`/usr/bin/zed`,`/usr/local/bin/zed`,`/snap/bin/zed`,`${process.env.HOME??""}/.local/bin/zed`],[`zed`]),args:Hu}}};'
+);
+
 const editorFactoryRe = /function ([A-Za-z_$][\w$]*)\(\{id:([A-Za-z_$][\w$]*),label:([A-Za-z_$][\w$]*),icon:([A-Za-z_$][\w$]*),darwinDetect:([A-Za-z_$][\w$]*),win32Detect:([A-Za-z_$][\w$]*),darwinEnv:([A-Za-z_$][\w$]*),darwinArgs:([A-Za-z_$][\w$]*)\}\)\{return\{id:\2,platforms:\{darwin:\5\?\{label:\3,icon:\4,kind:"editor",detect:\5,env:\7,args:\8\?\?([A-Za-z_$][\w$]*)\}:void 0,win32:\6\?\{label:\3,icon:\4,kind:"editor",detect:\6,args:\9\}:void 0\}\}\}/;
 applyRegex(
   editorFactoryRe,
@@ -1487,18 +2219,47 @@ applyRegex(
     `function ${fnName}({id:${idVar},label:${labelVar},icon:${iconVar},darwinDetect:${darwinVar},win32Detect:${win32Var},linuxDetect:a,darwinEnv:${darwinEnvVar},darwinArgs:${darwinArgsVar},linuxEnv:c,linuxArgs:u,linuxOpen:l}){return{id:${idVar},platforms:{darwin:${darwinVar}?{label:${labelVar},icon:${iconVar},kind:"editor",detect:${darwinVar},env:${darwinEnvVar},args:${darwinArgsVar}??${defaultArgsVar}}:void 0,win32:${win32Var}?{label:${labelVar},icon:${iconVar},kind:"editor",detect:${win32Var},args:${defaultArgsVar}}:void 0,linux:a?{label:${labelVar},icon:${iconVar},kind:"editor",detect:a,env:c,args:u??${defaultArgsVar},open:l}:void 0}}}`
 );
 
-const vscodeRe = /const ([A-Za-z_$][\w$]*)=([A-Za-z_$][\w$]*)\(\{id:"vscode",label:"VS Code",icon:"apps\/vscode\.png",([^}]*)\}\);/;
-applyRegex(vscodeRe, (full, constVar, factoryVar, props) => {
-  if (props.includes("linuxDetect:")) return full;
+const hiddenEditorFactoryRe = /function ([A-Za-z_$][\w$]*)\(\{id:([A-Za-z_$][\w$]*),label:([A-Za-z_$][\w$]*),icon:([A-Za-z_$][\w$]*),darwinDetect:([A-Za-z_$][\w$]*),win32Detect:([A-Za-z_$][\w$]*),darwinEnv:([A-Za-z_$][\w$]*),darwinArgs:([A-Za-z_$][\w$]*),hidden:([A-Za-z_$][\w$]*)\}\)\{return\{id:\2,platforms:\{darwin:\5\?\{label:\3,icon:\4,kind:[`"]editor[`"],hidden:\9,detect:\5,env:\7,args:\8\?\?([A-Za-z_$][\w$]*),supportsSsh:!0\}:void 0,win32:\6\?\{label:\3,icon:\4,kind:[`"]editor[`"],hidden:\9,detect:\6,args:\10,supportsSsh:!0\}:void 0\}\}\}/;
+applyRegex(
+  hiddenEditorFactoryRe,
+  (_, fnName, idVar, labelVar, iconVar, darwinVar, win32Var, darwinEnvVar, darwinArgsVar, hiddenVar, defaultArgsVar) =>
+    `function ${fnName}({id:${idVar},label:${labelVar},icon:${iconVar},darwinDetect:${darwinVar},win32Detect:${win32Var},linuxDetect:a,darwinEnv:${darwinEnvVar},darwinArgs:${darwinArgsVar},linuxEnv:c,linuxArgs:u,linuxOpen:l,hidden:${hiddenVar}}){return{id:${idVar},platforms:{darwin:${darwinVar}?{label:${labelVar},icon:${iconVar},kind:"editor",hidden:${hiddenVar},detect:${darwinVar},env:${darwinEnvVar},args:${darwinArgsVar}??${defaultArgsVar},supportsSsh:!0}:void 0,win32:${win32Var}?{label:${labelVar},icon:${iconVar},kind:"editor",hidden:${hiddenVar},detect:${win32Var},args:${defaultArgsVar},supportsSsh:!0}:void 0,linux:a?{label:${labelVar},icon:${iconVar},kind:"editor",hidden:${hiddenVar},detect:a,env:c,args:u??${darwinArgsVar}??${defaultArgsVar},open:l,supportsSsh:!0}:void 0}}}`
+);
+
+const vscodeRe = /(const|var) ([A-Za-z_$][\w$]*)=([A-Za-z_$][\w$]*)\(\{id:[`"]vscode[`"],label:[`"]VS Code[`"],icon:[`"]apps\/vscode\.png[`"],([^}]*)\}\);/;
+applyRegex(vscodeRe, (full, declaration, targetVar, factoryVar, props) => {
+  if (props.includes("linuxDetect:") && !props.includes("__codexVSCodeLinuxDetect")) return full;
   const cleanProps = props.endsWith(",") ? props.slice(0, -1) : props;
-  return `const ${constVar}=${factoryVar}({id:"vscode",label:"VS Code",icon:"apps/vscode.png",${cleanProps},linuxDetect:__codexVSCodeLinuxDetect,linuxArgs:__codexVSCodeLinuxArgs,linuxOpen:__codexVSCodeLinuxOpen});`;
+  const cleanedProps = cleanProps
+    .replace(/,?linuxDetect:__codexVSCodeLinuxDetect/g, "")
+    .replace(/,?linuxArgs:__codexVSCodeLinuxArgs/g, "")
+    .replace(/,?linuxOpen:__codexVSCodeLinuxOpen/g, "");
+  return `${declaration} ${targetVar}=${factoryVar}({id:\`vscode\`,label:\`VS Code\`,icon:\`apps/vscode.png\`,${cleanedProps},linuxDetect:()=>__codexLinuxFindOpenTarget(\`CODEX_VSCODE_PATH\`,[\`/usr/bin/code\`,\`/usr/local/bin/code\`,\`/usr/share/code/bin/code\`,\`/opt/visual-studio-code/bin/code\`,\`/usr/bin/codium\`,\`/usr/local/bin/codium\`,\`/usr/share/codium/bin/codium\`,\`/opt/visual-studio-codium/bin/codium\`,\`/snap/bin/code\`,\`/snap/bin/codium\`,\`\${process.env.HOME??""}/.local/bin/code\`,\`\${process.env.HOME??""}/.local/bin/codium\`,\`\${process.env.HOME??""}/.local/share/flatpak/exports/bin/com.visualstudio.code\`,\`\${process.env.HOME??""}/.local/share/flatpak/exports/bin/com.vscodium.codium\`,\`/var/lib/flatpak/exports/bin/com.visualstudio.code\`,\`/var/lib/flatpak/exports/bin/com.vscodium.codium\`],[\`code\`,\`codium\`])});`;
 });
 
-const insidersRe = /const ([A-Za-z_$][\w$]*)=([A-Za-z_$][\w$]*)\(\{id:"vscodeInsiders",label:"VS Code Insiders",icon:"apps\/vscode-insiders\.png",([^}]*)\}\);/;
-applyRegex(insidersRe, (full, constVar, factoryVar, props) => {
+const insidersRe = /(const|var) ([A-Za-z_$][\w$]*)=([A-Za-z_$][\w$]*)\(\{id:[`"]vscodeInsiders[`"],label:[`"]VS Code Insiders[`"],icon:[`"]apps\/vscode-insiders\.png[`"],([^}]*)\}\);/;
+applyRegex(insidersRe, (full, declaration, targetVar, factoryVar, props) => {
+  if (props.includes("linuxDetect:") && !props.includes("__codexVSCodeInsidersLinuxDetect")) return full;
+  const cleanProps = props.endsWith(",") ? props.slice(0, -1) : props;
+  const cleanedProps = cleanProps
+    .replace(/,?linuxDetect:__codexVSCodeInsidersLinuxDetect/g, "")
+    .replace(/,?linuxArgs:__codexVSCodeLinuxArgs/g, "")
+    .replace(/,?linuxOpen:__codexVSCodeLinuxOpen/g, "");
+  return `${declaration} ${targetVar}=${factoryVar}({id:\`vscodeInsiders\`,label:\`VS Code Insiders\`,icon:\`apps/vscode-insiders.png\`,${cleanedProps},linuxDetect:()=>__codexLinuxFindOpenTarget(\`CODEX_VSCODE_INSIDERS_PATH\`,[\`/usr/bin/code-insiders\`,\`/usr/local/bin/code-insiders\`,\`/snap/bin/code-insiders\`,\`\${process.env.HOME??""}/.local/bin/code-insiders\`,\`\${process.env.HOME??""}/.local/share/flatpak/exports/bin/com.visualstudio.code-insiders\`,\`/var/lib/flatpak/exports/bin/com.visualstudio.code-insiders\`],[\`code-insiders\`,\`codium-insiders\`])});`;
+});
+
+const windsurfRe = /([A-Za-z_$][\w$]*)=([A-Za-z_$][\w$]*)\(\{id:[`"]windsurf[`"],label:[`"]Windsurf[`"],icon:[`"]apps\/windsurf\.png[`"],([^}]*)\}\)([,;])/;
+applyRegex(windsurfRe, (full, targetVar, factoryVar, props, tail) => {
   if (props.includes("linuxDetect:")) return full;
   const cleanProps = props.endsWith(",") ? props.slice(0, -1) : props;
-  return `const ${constVar}=${factoryVar}({id:"vscodeInsiders",label:"VS Code Insiders",icon:"apps/vscode-insiders.png",${cleanProps},linuxDetect:__codexVSCodeInsidersLinuxDetect,linuxArgs:__codexVSCodeLinuxArgs,linuxOpen:__codexVSCodeLinuxOpen});`;
+  return `${targetVar}=${factoryVar}({id:\`windsurf\`,label:\`Windsurf\`,icon:\`apps/windsurf.png\`,${cleanProps},linuxDetect:()=>__codexLinuxFindOpenTarget(\`CODEX_WINDSURF_PATH\`,[\`/usr/bin/windsurf\`,\`/usr/local/bin/windsurf\`,\`/opt/Windsurf/windsurf\`,\`/opt/windsurf/windsurf\`,\`/snap/bin/windsurf\`,\`\${process.env.HOME??""}/.local/bin/windsurf\`,\`\${process.env.HOME??""}/Applications/Windsurf.AppImage\`,\`\${process.env.HOME??""}/Applications/windsurf.appimage\`],[\`windsurf\`])})${tail}`;
+});
+
+const antigravityRe = /([A-Za-z_$][\w$]*)=([A-Za-z_$][\w$]*)\(\{id:[`"]antigravity[`"],label:[`"]Antigravity[`"],icon:[`"]apps\/antigravity\.png[`"],([^}]*)\}\);/;
+applyRegex(antigravityRe, (full, targetVar, factoryVar, props) => {
+  if (props.includes("linuxDetect:")) return full;
+  const cleanProps = props.endsWith(",") ? props.slice(0, -1) : props;
+  return `${targetVar}=${factoryVar}({id:\`antigravity\`,label:\`Antigravity\`,icon:\`apps/antigravity.png\`,${cleanProps},linuxDetect:()=>__codexLinuxFindOpenTarget(\`CODEX_ANTIGRAVITY_PATH\`,[\`/usr/bin/antigravity\`,\`/usr/local/bin/antigravity\`,\`/snap/bin/antigravity\`,\`\${process.env.HOME??""}/.local/bin/antigravity\`],[\`antigravity\`])});`;
 });
 
 const fileManagerRe = /const ([A-Za-z_$][\w$]*)=([A-Za-z_$][\w$]*)\(\{id:"fileManager",label:"Finder",icon:"apps\/finder\.png",kind:"fileManager",darwin:\{detect:\(\)=>"open",args:t=>([A-Za-z_$][\w$]*)\(t\)\},win32:\{label:"Explorer",icon:"apps\/file-explorer\.png",detect:([A-Za-z_$][\w$]*),args:t=>[A-Za-z_$][\w$]*\(t\),open:async\(\{path:t\}\)=>([A-Za-z_$][\w$]*)\(t\)\}\}\);/;
@@ -1529,6 +2290,7 @@ if (source !== original) {
   console.error("[codex-linux] Auto-heal: patched open targets in main.js (VS Code + file manager)");
 }
 NODE
+  done
 }
 
 auto_heal_sidebar_active_threads() {
@@ -1581,7 +2343,6 @@ const alreadyPatched =
 if (alreadyPatched) process.exit(0);
 
 let ok = true;
-
 ok =
   applyExact(
     "cleanup-setting-key",
@@ -1702,9 +2463,51 @@ if (source !== original) {
 NODE
 }
 
+auto_heal_goal_slash_command() {
+  [ "${CODEX_PATCH_AUTO_HEAL:-1}" = "1" ] || return 0
+
+  local composer_bundle
+  composer_bundle="$(find "$APP_DIR/webview/assets" -maxdepth 1 -name 'composer-*.js' ! -name 'composer-atoms-*' -type f -printf '%s\t%p\n' | sort -nr | cut -f2- | head -n 1 || true)"
+  [ -n "$composer_bundle" ] || return 0
+
+  node - <<'NODE' "$composer_bundle"
+const fs = require("node:fs");
+
+const bundlePath = process.argv[2];
+if (!bundlePath) process.exit(0);
+
+let source = fs.readFileSync(bundlePath, "utf8");
+const original = source;
+
+source = source.replace(
+  'hr=Qi(`3074100722`)&&S(pr?.config,`goals`)===!0&&Jn!==`cloud`,gr=',
+  'hr=S(pr?.config,`goals`)===!0&&Jn!==`cloud`,gr='
+);
+
+source = source.replace(
+  'zr=pa(`3074100722`)&&R(Rr?.config,`goals`)===!0&&hr!==`cloud`&&!G,Br=',
+  'zr=R(Rr?.config,`goals`)===!0&&hr!==`cloud`&&!G,Br='
+);
+
+source = source.replace(
+  /(\b[A-Za-z_$][\w$]*=)([A-Za-z_$][\w$]*)\(`3074100722`\)&&([A-Za-z_$][\w$]*)\(([A-Za-z_$][\w$]*\?\.config),`goals`\)===!0&&([A-Za-z_$][\w$]*)!==`cloud`((?:&&![A-Za-z_$][\w$]*)?)(,[A-Za-z_$][\w$]*=)/,
+  '$1$3($4,`goals`)===!0&&$5!==`cloud`$6$7'
+);
+
+if (source !== original) {
+  fs.writeFileSync(bundlePath, source);
+  console.error("[codex-linux] Auto-heal: patched Goal slash command gate.");
+}
+NODE
+}
+
 patch_failure=0
 
 if ! auto_heal_open_targets; then
+  patch_failure=1
+fi
+
+if ! auto_heal_goal_slash_command; then
   patch_failure=1
 fi
 
@@ -1719,12 +2522,14 @@ if [ "$patch_failure" -ne 0 ]; then
   fi
 fi
 
-check_for_updates_async
+if ! handle_prelaunch_update_prompt; then
+  check_for_updates_async
+fi
 
 if [ "${CODEX_NO_SANDBOX:-0}" = "1" ]; then
-  exec "$LOCAL_ELECTRON" --no-sandbox "$APP_DIR"
+  exec env -u ELECTRON_RUN_AS_NODE "$LOCAL_ELECTRON" --no-sandbox "$APP_DIR"
 else
-  exec "$LOCAL_ELECTRON" "$APP_DIR"
+  exec env -u ELECTRON_RUN_AS_NODE "$LOCAL_ELECTRON" "$APP_DIR"
 fi
 __LAUNCHER__
 
@@ -1813,6 +2618,13 @@ print_next() {
 main() {
   parse_args "$@"
   DMG_PATH="${DMG_PATH:-$DOWNLOAD_DIR/Codex.dmg}"
+  local archive_url="$DMG_URL"
+  if [ "$DMG_URL" = "https://persistent.oaistatic.com/codex-app-prod/Codex.dmg" ]; then
+    archive_url="$(resolve_latest_archive_url)"
+    if [ "$DMG_PATH_WAS_SET" -ne 1 ]; then
+      DMG_PATH="$DOWNLOAD_DIR/$(basename "${archive_url%%\?*}")"
+    fi
+  fi
   show_system
   if [ "$(uname -m)" != "x86_64" ]; then
     warn "Non-x86_64 architecture detected. This project is not validated for ARM/x86."
@@ -1825,10 +2637,10 @@ main() {
   ensure_tooling
 
   if [ ! -f "$DMG_PATH" ]; then
-    log "Downloading Codex dmg from official source"
-    curl -L --fail --retry 3 --retry-delay 2 -o "$DMG_PATH" "$DMG_URL"
+    log "Downloading Codex archive from official source"
+    curl -L --fail --retry 3 --retry-delay 2 -o "$DMG_PATH" "$archive_url"
   else
-    echo "Using existing DMG: $DMG_PATH"
+    echo "Using existing archive: $DMG_PATH"
   fi
 
   ensure_archive_tool
@@ -1836,6 +2648,7 @@ main() {
   restore_user_state_from_latest_backup
   patch_main_js_linux_open_target
   patch_plan_mode_indicator
+  patch_goal_slash_command
   patch_sidebar_active_threads
   patch_background_terminal_stop
   patch_mcp_install_auth

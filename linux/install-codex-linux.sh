@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Prefer local bridge when this installer is running from a repo/archive checkout.
+# Prefer local manager when this installer is running from a repo/archive checkout.
 SOURCE="${BASH_SOURCE[0]}"
 while [ -L "$SOURCE" ]; do
   DIR="$(cd -P "$(dirname "$SOURCE")" && pwd)"
@@ -9,7 +9,13 @@ while [ -L "$SOURCE" ]; do
   [[ "$SOURCE" != /* ]] && SOURCE="$DIR/$SOURCE"
 done
 SCRIPT_DIR="$(cd -P "$(dirname "$SOURCE")" && pwd)"
+LOCAL_MANAGER="$SCRIPT_DIR/codex-linux-manager.sh"
 LOCAL_BRIDGE="$SCRIPT_DIR/codex-linux-bridge.sh"
+
+if [ -f "$LOCAL_MANAGER" ]; then
+  chmod +x "$LOCAL_MANAGER"
+  exec "$LOCAL_MANAGER" install "$@"
+fi
 
 if [ -f "$LOCAL_BRIDGE" ]; then
   chmod +x "$LOCAL_BRIDGE"
@@ -41,13 +47,17 @@ curl -fsSL "$ARCHIVE_URL" -o "$TMP_DIR/source.tar.gz"
 
 tar -xzf "$TMP_DIR/source.tar.gz" -C "$TMP_DIR"
 
-if [ ! -f "$TARGET_DIR/linux/codex-linux-bridge.sh" ]; then
-  echo "ERROR: extracted package does not contain expected files." >&2
+if [ ! -f "$TARGET_DIR/linux/codex-linux-manager.sh" ] && [ ! -f "$TARGET_DIR/linux/codex-linux-bridge.sh" ]; then
+  echo "ERROR: extracted package does not contain expected Linux launcher files." >&2
   exit 1
 fi
 
-chmod +x "$TARGET_DIR/linux/codex-linux-bridge.sh"
-
-# Use user's current directory as workspace by default (same as script behavior)
 cd "$TARGET_DIR"
-./linux/codex-linux-bridge.sh "$@"
+
+if [ -f "$TARGET_DIR/linux/codex-linux-manager.sh" ]; then
+  chmod +x "$TARGET_DIR/linux/codex-linux-manager.sh"
+  ./linux/codex-linux-manager.sh install "$@"
+else
+  chmod +x "$TARGET_DIR/linux/codex-linux-bridge.sh"
+  ./linux/codex-linux-bridge.sh "$@"
+fi
