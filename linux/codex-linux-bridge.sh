@@ -813,7 +813,7 @@ applyRegexReplacement(
   "modern-hidden-editor-factory-linux-support",
   modernHiddenEditorFactoryRe,
   (_, fnName, idVar, labelVar, iconVar, darwinVar, win32Var, darwinEnvVar, darwinArgsVar, hiddenVar, defaultArgsVar) =>
-    `function ${fnName}({id:${idVar},label:${labelVar},icon:${iconVar},darwinDetect:${darwinVar},win32Detect:${win32Var},linuxDetect:a,darwinEnv:${darwinEnvVar},darwinArgs:${darwinArgsVar},linuxEnv:c,linuxArgs:u,linuxOpen:l,hidden:${hiddenVar}}){return{id:${idVar},platforms:{darwin:${darwinVar}?{label:${labelVar},icon:${iconVar},kind:"editor",hidden:${hiddenVar},detect:${darwinVar},env:${darwinEnvVar},args:${darwinArgsVar}??${defaultArgsVar},supportsSsh:!0}:void 0,win32:${win32Var}?{label:${labelVar},icon:${iconVar},kind:"editor",hidden:${hiddenVar},detect:${win32Var},args:${defaultArgsVar},supportsSsh:!0}:void 0,linux:a?{label:${labelVar},icon:${iconVar},kind:"editor",hidden:${hiddenVar},detect:a,env:c,args:u??${darwinArgsVar}??${defaultArgsVar},open:l,supportsSsh:!0}:void 0}}}`
+    `function ${fnName}({id:${idVar},label:${labelVar},icon:${iconVar},darwinDetect:${darwinVar},win32Detect:${win32Var},linuxDetect:codexLinuxDetect,darwinEnv:${darwinEnvVar},darwinArgs:${darwinArgsVar},linuxEnv:c,linuxArgs:u,linuxOpen:l,hidden:${hiddenVar}}){return{id:${idVar},platforms:{darwin:${darwinVar}?{label:${labelVar},icon:${iconVar},kind:"editor",hidden:${hiddenVar},detect:${darwinVar},env:${darwinEnvVar},args:${darwinArgsVar}??${defaultArgsVar},supportsSsh:!0}:void 0,win32:${win32Var}?{label:${labelVar},icon:${iconVar},kind:"editor",hidden:${hiddenVar},detect:${win32Var},args:${defaultArgsVar},supportsSsh:!0}:void 0,linux:codexLinuxDetect?{label:${labelVar},icon:${iconVar},kind:"editor",hidden:${hiddenVar},detect:codexLinuxDetect,env:c,args:u??${darwinArgsVar}??${defaultArgsVar},open:l,supportsSsh:!0}:void 0}}}`
 );
 
 const modernEditorFactoryRe = /function ([A-Za-z_$][\w$]*)\(\{id:([A-Za-z_$][\w$]*),label:([A-Za-z_$][\w$]*),icon:([A-Za-z_$][\w$]*),darwinDetect:([A-Za-z_$][\w$]*),win32Detect:([A-Za-z_$][\w$]*),darwinEnv:([A-Za-z_$][\w$]*),darwinArgs:([A-Za-z_$][\w$]*)\}\)\{return\{id:\2,platforms:\{darwin:\5\?\{label:\3,icon:\4,kind:"editor",detect:\5,env:\7,args:\8\?\?([A-Za-z_$][\w$]*)\}:void 0,win32:\6\?\{label:\3,icon:\4,kind:"editor",detect:\6,args:\9\}:void 0\}\}\}/;
@@ -821,7 +821,7 @@ applyRegexReplacement(
   "modern-editor-factory-linux-support",
   modernEditorFactoryRe,
   (_, fnName, idVar, labelVar, iconVar, darwinVar, win32Var, darwinEnvVar, darwinArgsVar, defaultArgsVar) =>
-    `function ${fnName}({id:${idVar},label:${labelVar},icon:${iconVar},darwinDetect:${darwinVar},win32Detect:${win32Var},linuxDetect:a,darwinEnv:${darwinEnvVar},darwinArgs:${darwinArgsVar},linuxEnv:c,linuxArgs:u,linuxOpen:l}){return{id:${idVar},platforms:{darwin:${darwinVar}?{label:${labelVar},icon:${iconVar},kind:"editor",detect:${darwinVar},env:${darwinEnvVar},args:${darwinArgsVar}??${defaultArgsVar}}:void 0,win32:${win32Var}?{label:${labelVar},icon:${iconVar},kind:"editor",detect:${win32Var},args:${defaultArgsVar}}:void 0,linux:a?{label:${labelVar},icon:${iconVar},kind:"editor",detect:a,env:c,args:u??${defaultArgsVar},open:l}:void 0}}}`
+    `function ${fnName}({id:${idVar},label:${labelVar},icon:${iconVar},darwinDetect:${darwinVar},win32Detect:${win32Var},linuxDetect:codexLinuxDetect,darwinEnv:${darwinEnvVar},darwinArgs:${darwinArgsVar},linuxEnv:c,linuxArgs:u,linuxOpen:l}){return{id:${idVar},platforms:{darwin:${darwinVar}?{label:${labelVar},icon:${iconVar},kind:"editor",detect:${darwinVar},env:${darwinEnvVar},args:${darwinArgsVar}??${defaultArgsVar}}:void 0,win32:${win32Var}?{label:${labelVar},icon:${iconVar},kind:"editor",detect:${win32Var},args:${defaultArgsVar}}:void 0,linux:codexLinuxDetect?{label:${labelVar},icon:${iconVar},kind:"editor",detect:codexLinuxDetect,env:c,args:u??${defaultArgsVar},open:l}:void 0}}}`
 );
 
 const modernVSCodeTargetRe = /(const|var) ([A-Za-z_$][\w$]*)=([A-Za-z_$][\w$]*)\(\{id:[`"]vscode[`"],label:[`"]VS Code[`"],icon:[`"]apps\/vscode\.png[`"],([^}]*)\}\);/;
@@ -1583,6 +1583,45 @@ needs_native_rebuild() {
   return 1
 }
 
+install_cached_native_modules() {
+  local app_bsql_pkg="$APP_ASAR_DIR/node_modules/better-sqlite3/package.json"
+  local app_pty_pkg="$APP_ASAR_DIR/node_modules/node-pty/package.json"
+  local cached_bsql_pkg="$TMP_BUILD_DIR/node_modules/better-sqlite3/package.json"
+  local cached_pty_pkg="$TMP_BUILD_DIR/node_modules/node-pty/package.json"
+  local cached_bnode="$TMP_BUILD_DIR/node_modules/better-sqlite3/build/Release/better_sqlite3.node"
+  local cached_pnode="$TMP_BUILD_DIR/node_modules/node-pty/build/Release/pty.node"
+
+  [ -f "$app_bsql_pkg" ] || return 1
+  [ -f "$app_pty_pkg" ] || return 1
+  [ -f "$cached_bsql_pkg" ] || return 1
+  [ -f "$cached_pty_pkg" ] || return 1
+  [ -f "$cached_bnode" ] || return 1
+  [ -f "$cached_pnode" ] || return 1
+
+  local app_bsql_version
+  local app_pty_version
+  local cached_bsql_version
+  local cached_pty_version
+
+  app_bsql_version="$(node -p "try { require('$app_bsql_pkg').version } catch (e) { '' }" 2>/dev/null || true)"
+  app_pty_version="$(node -p "try { require('$app_pty_pkg').version } catch (e) { '' }" 2>/dev/null || true)"
+  cached_bsql_version="$(node -p "try { require('$cached_bsql_pkg').version } catch (e) { '' }" 2>/dev/null || true)"
+  cached_pty_version="$(node -p "try { require('$cached_pty_pkg').version } catch (e) { '' }" 2>/dev/null || true)"
+
+  [ -n "$app_bsql_version" ] || return 1
+  [ -n "$app_pty_version" ] || return 1
+  [ "$app_bsql_version" = "$cached_bsql_version" ] || return 1
+  [ "$app_pty_version" = "$cached_pty_version" ] || return 1
+
+  file "$cached_bnode" | grep -q "ELF" || return 1
+  file "$cached_pnode" | grep -q "ELF" || return 1
+
+  rm -rf "$APP_ASAR_DIR/node_modules/better-sqlite3" "$APP_ASAR_DIR/node_modules/node-pty"
+  cp -aL "$TMP_BUILD_DIR/node_modules/better-sqlite3" "$APP_ASAR_DIR/node_modules/better-sqlite3"
+  cp -aL "$TMP_BUILD_DIR/node_modules/node-pty" "$APP_ASAR_DIR/node_modules/node-pty"
+  log "Installed cached Linux native modules"
+}
+
 rebuild_native_modules() {
   local electron_version="$1"
 
@@ -2216,14 +2255,14 @@ const editorFactoryRe = /function ([A-Za-z_$][\w$]*)\(\{id:([A-Za-z_$][\w$]*),la
 applyRegex(
   editorFactoryRe,
   (_, fnName, idVar, labelVar, iconVar, darwinVar, win32Var, darwinEnvVar, darwinArgsVar, defaultArgsVar) =>
-    `function ${fnName}({id:${idVar},label:${labelVar},icon:${iconVar},darwinDetect:${darwinVar},win32Detect:${win32Var},linuxDetect:a,darwinEnv:${darwinEnvVar},darwinArgs:${darwinArgsVar},linuxEnv:c,linuxArgs:u,linuxOpen:l}){return{id:${idVar},platforms:{darwin:${darwinVar}?{label:${labelVar},icon:${iconVar},kind:"editor",detect:${darwinVar},env:${darwinEnvVar},args:${darwinArgsVar}??${defaultArgsVar}}:void 0,win32:${win32Var}?{label:${labelVar},icon:${iconVar},kind:"editor",detect:${win32Var},args:${defaultArgsVar}}:void 0,linux:a?{label:${labelVar},icon:${iconVar},kind:"editor",detect:a,env:c,args:u??${defaultArgsVar},open:l}:void 0}}}`
+    `function ${fnName}({id:${idVar},label:${labelVar},icon:${iconVar},darwinDetect:${darwinVar},win32Detect:${win32Var},linuxDetect:codexLinuxDetect,darwinEnv:${darwinEnvVar},darwinArgs:${darwinArgsVar},linuxEnv:c,linuxArgs:u,linuxOpen:l}){return{id:${idVar},platforms:{darwin:${darwinVar}?{label:${labelVar},icon:${iconVar},kind:"editor",detect:${darwinVar},env:${darwinEnvVar},args:${darwinArgsVar}??${defaultArgsVar}}:void 0,win32:${win32Var}?{label:${labelVar},icon:${iconVar},kind:"editor",detect:${win32Var},args:${defaultArgsVar}}:void 0,linux:codexLinuxDetect?{label:${labelVar},icon:${iconVar},kind:"editor",detect:codexLinuxDetect,env:c,args:u??${defaultArgsVar},open:l}:void 0}}}`
 );
 
 const hiddenEditorFactoryRe = /function ([A-Za-z_$][\w$]*)\(\{id:([A-Za-z_$][\w$]*),label:([A-Za-z_$][\w$]*),icon:([A-Za-z_$][\w$]*),darwinDetect:([A-Za-z_$][\w$]*),win32Detect:([A-Za-z_$][\w$]*),darwinEnv:([A-Za-z_$][\w$]*),darwinArgs:([A-Za-z_$][\w$]*),hidden:([A-Za-z_$][\w$]*)\}\)\{return\{id:\2,platforms:\{darwin:\5\?\{label:\3,icon:\4,kind:[`"]editor[`"],hidden:\9,detect:\5,env:\7,args:\8\?\?([A-Za-z_$][\w$]*),supportsSsh:!0\}:void 0,win32:\6\?\{label:\3,icon:\4,kind:[`"]editor[`"],hidden:\9,detect:\6,args:\10,supportsSsh:!0\}:void 0\}\}\}/;
 applyRegex(
   hiddenEditorFactoryRe,
   (_, fnName, idVar, labelVar, iconVar, darwinVar, win32Var, darwinEnvVar, darwinArgsVar, hiddenVar, defaultArgsVar) =>
-    `function ${fnName}({id:${idVar},label:${labelVar},icon:${iconVar},darwinDetect:${darwinVar},win32Detect:${win32Var},linuxDetect:a,darwinEnv:${darwinEnvVar},darwinArgs:${darwinArgsVar},linuxEnv:c,linuxArgs:u,linuxOpen:l,hidden:${hiddenVar}}){return{id:${idVar},platforms:{darwin:${darwinVar}?{label:${labelVar},icon:${iconVar},kind:"editor",hidden:${hiddenVar},detect:${darwinVar},env:${darwinEnvVar},args:${darwinArgsVar}??${defaultArgsVar},supportsSsh:!0}:void 0,win32:${win32Var}?{label:${labelVar},icon:${iconVar},kind:"editor",hidden:${hiddenVar},detect:${win32Var},args:${defaultArgsVar},supportsSsh:!0}:void 0,linux:a?{label:${labelVar},icon:${iconVar},kind:"editor",hidden:${hiddenVar},detect:a,env:c,args:u??${darwinArgsVar}??${defaultArgsVar},open:l,supportsSsh:!0}:void 0}}}`
+    `function ${fnName}({id:${idVar},label:${labelVar},icon:${iconVar},darwinDetect:${darwinVar},win32Detect:${win32Var},linuxDetect:codexLinuxDetect,darwinEnv:${darwinEnvVar},darwinArgs:${darwinArgsVar},linuxEnv:c,linuxArgs:u,linuxOpen:l,hidden:${hiddenVar}}){return{id:${idVar},platforms:{darwin:${darwinVar}?{label:${labelVar},icon:${iconVar},kind:"editor",hidden:${hiddenVar},detect:${darwinVar},env:${darwinEnvVar},args:${darwinArgsVar}??${defaultArgsVar},supportsSsh:!0}:void 0,win32:${win32Var}?{label:${labelVar},icon:${iconVar},kind:"editor",hidden:${hiddenVar},detect:${win32Var},args:${defaultArgsVar},supportsSsh:!0}:void 0,linux:codexLinuxDetect?{label:${labelVar},icon:${iconVar},kind:"editor",hidden:${hiddenVar},detect:codexLinuxDetect,env:c,args:u??${darwinArgsVar}??${defaultArgsVar},open:l,supportsSsh:!0}:void 0}}}`
 );
 
 const vscodeRe = /(const|var) ([A-Za-z_$][\w$]*)=([A-Za-z_$][\w$]*)\(\{id:[`"]vscode[`"],label:[`"]VS Code[`"],icon:[`"]apps\/vscode\.png[`"],([^}]*)\}\);/;
@@ -2664,7 +2703,9 @@ main() {
   log "Electron runtime selected: $version"
 
   if needs_native_rebuild; then
-    rebuild_native_modules "$version"
+    if ! install_cached_native_modules; then
+      rebuild_native_modules "$version"
+    fi
   else
     log "Native modules detected and already executable; skipping rebuild"
   fi
