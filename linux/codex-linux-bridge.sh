@@ -1451,6 +1451,104 @@ if (source !== original) {
 }
 NODE
 }
+
+# Keep the docked sidebar in its own clipped paint container. On some Linux
+# compositors the default animated/overflow-visible sidebar leaves stale panes
+# when the sidebar is pinned open or when the hover sidebar is triggered.
+patch_pinned_sidebar_container() {
+  local app_shell_bundle app_shell_state_bundle
+
+  app_shell_bundle="$(find "$APP_ASAR_DIR/webview/assets" -maxdepth 1 -name 'app-shell-*.js' -type f -print | head -n 1 || true)"
+  app_shell_state_bundle="$(find "$APP_ASAR_DIR/webview/assets" -maxdepth 1 -name 'app-shell-state-*.js' -type f -print | head -n 1 || true)"
+
+  if [ -z "$app_shell_bundle" ] || [ -z "$app_shell_state_bundle" ]; then
+    warn "No app-shell/app-shell-state bundle found; skipping pinned sidebar container patch"
+    return
+  fi
+
+  node - <<'NODE' "$app_shell_bundle" "$app_shell_state_bundle"
+const fs = require("node:fs");
+
+const [appShellPath, appShellStatePath] = process.argv.slice(2);
+const applied = [];
+
+function patchFile(path, transform) {
+  let source = fs.readFileSync(path, "utf8");
+  const original = source;
+  source = transform(source);
+  if (source !== original) {
+    fs.writeFileSync(path, source);
+    return true;
+  }
+  return false;
+}
+
+function replaceAll(source, from, to, name) {
+  if (!source.includes(from)) return source;
+  applied.push(name);
+  return source.split(from).join(to);
+}
+
+patchFile(appShellPath, source => {
+  source = replaceAll(
+    source,
+    "children:d&&(k||z)&&",
+    "children:d&&k&&",
+    "dock-mount-only-when-open"
+  );
+  source = replaceAll(
+    source,
+    "app-shell-left-panel pointer-events-auto relative flex overflow-visible browser:bg-token-main-surface-primary",
+    "app-shell-left-panel pointer-events-auto relative z-20 flex shrink-0 overflow-hidden bg-token-main-surface-primary [contain:layout_paint]",
+    "dock-contained-paint"
+  );
+  source = replaceAll(
+    source,
+    "style:{width:r,paddingTop:t}",
+    "style:{width:d,minWidth:d,paddingTop:t}",
+    "dock-stable-width-from-real-sidebar-width"
+  );
+  source = replaceAll(
+    source,
+    "style:{width:d,paddingTop:t}",
+    "style:{width:d,minWidth:d,paddingTop:t}",
+    "dock-stable-min-width"
+  );
+  source = replaceAll(
+    source,
+    "className:`max-w-full overflow-hidden`",
+    "className:`h-full min-h-0 max-w-full overflow-hidden`",
+    "dock-content-height"
+  );
+  source = replaceAll(
+    source,
+    "style:{minWidth:d,width:d,opacity:c(ie)}",
+    "style:{minWidth:d,width:d,opacity:1}",
+    "dock-no-opacity-animation"
+  );
+  source = replaceAll(
+    source,
+    ",z&&`rounded-s-2xl`,!z&&`!rounded-l-none`",
+    ",`!rounded-l-none`",
+    "dock-main-pane-flat-edge"
+  );
+  return source;
+});
+
+patchFile(appShellStatePath, source => {
+  source = replaceAll(source, "G=i(a,!1)", "G=i(a,!0)", "sidebar-open-default");
+  source = replaceAll(source, "X=i(a,()=>new h(0))", "X=i(a,()=>new h(1))", "sidebar-progress-open-default");
+  return source;
+});
+
+if (applied.length > 0) {
+  console.log(`[codex-linux] Patched pinned sidebar container (${[...new Set(applied)].join(", ")}).`);
+} else {
+  console.log("[codex-linux] Pinned sidebar container patch skipped: no matching patterns found.");
+}
+NODE
+}
+
 patch_mcp_install_auth() {
   local mcp_bundle
   mcp_bundle="$(find "$APP_ASAR_DIR/webview/assets" -maxdepth 1 -name 'mcp-settings-*.js' -type f -print | head -n 1 || true)"
@@ -2502,6 +2600,69 @@ if (source !== original) {
 NODE
 }
 
+# Reapply the docked sidebar paint-containment patch after app updates replace
+# the webview bundles.
+auto_heal_pinned_sidebar_container() {
+  [ "${CODEX_PATCH_AUTO_HEAL:-1}" = "1" ] || return 0
+
+  local app_shell_bundle app_shell_state_bundle
+  app_shell_bundle="$(find "$APP_DIR/webview/assets" -maxdepth 1 -name 'app-shell-*.js' -type f -print | head -n 1 || true)"
+  app_shell_state_bundle="$(find "$APP_DIR/webview/assets" -maxdepth 1 -name 'app-shell-state-*.js' -type f -print | head -n 1 || true)"
+
+  [ -n "$app_shell_bundle" ] || return 0
+  [ -n "$app_shell_state_bundle" ] || return 0
+
+  node - <<'NODE' "$app_shell_bundle" "$app_shell_state_bundle"
+const fs = require("node:fs");
+
+const [appShellPath, appShellStatePath] = process.argv.slice(2);
+const applied = [];
+
+function patchFile(path, transform) {
+  let source = fs.readFileSync(path, "utf8");
+  const original = source;
+  source = transform(source);
+  if (source !== original) {
+    fs.writeFileSync(path, source);
+    return true;
+  }
+  return false;
+}
+
+function replaceAll(source, from, to, name) {
+  if (!source.includes(from)) return source;
+  applied.push(name);
+  return source.split(from).join(to);
+}
+
+patchFile(appShellPath, source => {
+  source = replaceAll(source, "children:d&&(k||z)&&", "children:d&&k&&", "dock-mount-only-when-open");
+  source = replaceAll(
+    source,
+    "app-shell-left-panel pointer-events-auto relative flex overflow-visible browser:bg-token-main-surface-primary",
+    "app-shell-left-panel pointer-events-auto relative z-20 flex shrink-0 overflow-hidden bg-token-main-surface-primary [contain:layout_paint]",
+    "dock-contained-paint"
+  );
+  source = replaceAll(source, "style:{width:r,paddingTop:t}", "style:{width:d,minWidth:d,paddingTop:t}", "dock-stable-width-from-real-sidebar-width");
+  source = replaceAll(source, "style:{width:d,paddingTop:t}", "style:{width:d,minWidth:d,paddingTop:t}", "dock-stable-min-width");
+  source = replaceAll(source, "className:`max-w-full overflow-hidden`", "className:`h-full min-h-0 max-w-full overflow-hidden`", "dock-content-height");
+  source = replaceAll(source, "style:{minWidth:d,width:d,opacity:c(ie)}", "style:{minWidth:d,width:d,opacity:1}", "dock-no-opacity-animation");
+  source = replaceAll(source, ",z&&`rounded-s-2xl`,!z&&`!rounded-l-none`", ",`!rounded-l-none`", "dock-main-pane-flat-edge");
+  return source;
+});
+
+patchFile(appShellStatePath, source => {
+  source = replaceAll(source, "G=i(a,!1)", "G=i(a,!0)", "sidebar-open-default");
+  source = replaceAll(source, "X=i(a,()=>new h(0))", "X=i(a,()=>new h(1))", "sidebar-progress-open-default");
+  return source;
+});
+
+if (applied.length > 0) {
+  console.error(`[codex-linux] Auto-heal: patched pinned sidebar container (${[...new Set(applied)].join(", ")}).`);
+}
+NODE
+}
+
 auto_heal_goal_slash_command() {
   [ "${CODEX_PATCH_AUTO_HEAL:-1}" = "1" ] || return 0
 
@@ -2551,6 +2712,10 @@ if ! auto_heal_goal_slash_command; then
 fi
 
 if ! auto_heal_sidebar_active_threads; then
+  patch_failure=1
+fi
+
+if ! auto_heal_pinned_sidebar_container; then
   patch_failure=1
 fi
 
@@ -2689,6 +2854,7 @@ main() {
   patch_plan_mode_indicator
   patch_goal_slash_command
   patch_sidebar_active_threads
+  patch_pinned_sidebar_container
   patch_background_terminal_stop
   patch_mcp_install_auth
 
