@@ -3,7 +3,7 @@ set -euo pipefail
 
 APP_NAME="openai-codex-linux"
 APP_VERSION="1.2.1"
-APP_DISPLAY_NAME="OpenAI Codex"
+APP_DISPLAY_NAME="Codex"
 DMG_URL="${DMG_URL:-https://persistent.oaistatic.com/codex-app-prod/Codex.dmg}"
 APPCAST_URL="${APPCAST_URL:-https://persistent.oaistatic.com/codex-app-prod/appcast.xml}"
 DOWNLOAD_DIR="${DOWNLOAD_DIR:-${XDG_DOWNLOAD_DIR:-$HOME/Downloads}/$APP_NAME}"
@@ -2600,6 +2600,59 @@ if (source !== original) {
 NODE
 }
 
+# Electron titleBarOverlay is unreliable on KDE/X11 for the macOS app bundle.
+# Keep native Linux window chrome so the main window remains movable.
+auto_heal_linux_window_chrome() {
+  [ "${CODEX_PATCH_AUTO_HEAL:-1}" = "1" ] || return 0
+
+  local -a main_bundles=()
+  local main_bundle
+  if [ -d "$APP_DIR/.vite/build" ]; then
+    while IFS= read -r main_bundle; do
+      main_bundles+=("$main_bundle")
+    done < <(find "$APP_DIR/.vite/build" -maxdepth 1 -type f \( -name 'main.js' -o -name 'main-*.js' \) -print | sort)
+  fi
+
+  [ "${#main_bundles[@]}" -gt 0 ] || return 0
+
+  for main_bundle in "${main_bundles[@]}"; do
+  node - <<'NODE' "$main_bundle"
+const fs = require("node:fs");
+
+const bundlePath = process.argv[2];
+if (!bundlePath) process.exit(0);
+
+let source = fs.readFileSync(bundlePath, "utf8");
+const original = source;
+
+source = source.replace(
+  /case`primary`:return ([A-Za-z_$][\w$]*)===`darwin`\?([A-Za-z_$][\w$]*)\?\{titleBarStyle:`hiddenInset`,trafficLightPosition:([A-Za-z_$][\w$]*)\(([A-Za-z_$][\w$]*)\)\}:\{vibrancy:`menu`,titleBarStyle:`hiddenInset`,trafficLightPosition:\3\(\4\)\}:\1===`win32`\|\|\1===`linux`\?\{titleBarStyle:`hidden`,titleBarOverlay:([A-Za-z_$][\w$]*)\(\4\)\}:\{titleBarStyle:`default`\};/,
+  "case`primary`:return $1===`darwin`?$2?{titleBarStyle:`hiddenInset`,trafficLightPosition:$3($4)}:{vibrancy:`menu`,titleBarStyle:`hiddenInset`,trafficLightPosition:$3($4)}:$1===`win32`?{titleBarStyle:`hidden`,titleBarOverlay:$5($4)}:{titleBarStyle:`default`};"
+);
+
+source = source.replace(
+  /\(process\.platform===`win32`\|\|process\.platform===`linux`\)&&\(this\.windowZooms\.set\(([^,]+),([^)]+)\),([^.)]+)\.setTitleBarOverlay\(([^)]+)\)\)/g,
+  "(process.platform===`win32`)&&(this.windowZooms.set($1,$2),$3.setTitleBarOverlay($4))"
+);
+
+source = source.replace(
+  /if\(process\.platform!==`win32`&&process\.platform!==`linux`\|\|([^)]*?)!==`primary`\)return;/g,
+  "if(process.platform!==`win32`||$1!==`primary`)return;"
+);
+
+source = source.replace(
+  /show:([A-Za-z_$][\w$]*),parent:([A-Za-z_$][\w$]*),focusable:([A-Za-z_$][\w$]*),/g,
+  "show:$1,parent:$2,focusable:$3===void 0?!0:$3,"
+);
+
+if (source !== original) {
+  fs.writeFileSync(bundlePath, source);
+  console.error("[codex-linux] Auto-heal: patched Linux native window chrome.");
+}
+NODE
+  done
+}
+
 # Reapply the docked sidebar paint-containment patch after app updates replace
 # the webview bundles.
 auto_heal_pinned_sidebar_container() {
@@ -2711,6 +2764,10 @@ if ! auto_heal_goal_slash_command; then
   patch_failure=1
 fi
 
+if ! auto_heal_linux_window_chrome; then
+  patch_failure=1
+fi
+
 if ! auto_heal_sidebar_active_threads; then
   patch_failure=1
 fi
@@ -2770,7 +2827,8 @@ Icon=electron
 Terminal=false
 Path=$ROOT_DIR
 StartupNotify=true
-Categories=Development;Utility;Office;
+StartupWMClass=codex
+Categories=Development;
 Keywords=ai;assistant;coding;electron;
 EOF
   chmod 644 "$DESKTOP_ENTRY_PATH"
