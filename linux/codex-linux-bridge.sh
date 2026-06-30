@@ -915,6 +915,47 @@ NODE
   done
 }
 
+patch_worker_js_linux_open_target_bundle() {
+  local worker_js="$1"
+  [ -f "$worker_js" ] || return 0
+
+  node - <<'NODE' "$worker_js"
+const fs = require("node:fs");
+const vm = require("node:vm");
+
+const path = process.argv[2];
+if (!path) process.exit(0);
+
+let source = fs.readFileSync(path, "utf8");
+const original = source;
+
+if (!source.includes("function __codexLinuxAugmentWorkerOpenTargets(")) {
+  const mapRe = /var ([A-Za-z_$][\w$]*)=new Map\((\[[^\]]+\]\.flatMap\(e=>\{let t=e\.platforms\[process\.platform\];return t==null\?\[\]:\[\[e\.id,\{id:e\.id,\.\.\.t\}\]\]\}\))\);/;
+  source = source.replace(mapRe, (full, mapVar, mapExpr) => {
+    const helper = 'function __codexLinuxWorkerWhich(e){for(const t of e??[]){if(!t)continue;try{const e=C.spawnSync(`which`,[t],{encoding:`utf8`,timeout:1e3}),n=e.stdout?.trim();if(e.status===0&&n&&w.existsSync(n))return n}catch{}}return null}function __codexLinuxWorkerFindOpenTarget(e,t,n){const r=typeof e===`string`&&e.length>0?process.env[e]?.trim()??``:``;if(r&&w.existsSync(r))return r;for(const e of t??[])if(e&&w.existsSync(e))return e;return __codexLinuxWorkerWhich(n??[])}function __codexLinuxWorkerGotoArgs(e,t){return t?[`--goto`,`${e}:${t.line}:${t.column}`]:[e]}function __codexLinuxWorkerColonArgs(e,t){return t?[`${e}:${t.line}:${t.column}`]:[e]}function __codexLinuxWorkerJetBrainsArgs(e,t){return t?[`--line`,t.line.toString(),`--column`,t.column.toString(),e]:[e]}function __codexLinuxWorkerJetBrainsDetect(e,t,n){const r=Array.from(new Set([...(n??[]),t].filter(Boolean).map(e=>e.replace(/64\\.exe$/i,``).replace(/\\.exe$/i,``))));const i=process.env.HOME??``,a=r.flatMap(e=>[`${i}/.local/share/JetBrains/Toolbox/scripts/${e}`,`${i}/.local/bin/${e}`,`${i}/bin/${e}`,`/usr/local/bin/${e}`,`/usr/bin/${e}`,`/opt/${e}/bin/${e}`,`/opt/${e}/bin/${e}.sh`]);return __codexLinuxWorkerFindOpenTarget(``,a,r)}function __codexLinuxWorkerNearestExistingPath(e){let t=e;for(;;){if(w.existsSync(t))return t;let n=E.dirname(t);if(n===t)return e;t=n}}function __codexLinuxWorkerFileManagerArgs(e){const t=__codexLinuxWorkerNearestExistingPath(e);try{return[w.existsSync(t)&&w.statSync(t).isDirectory()?t:E.dirname(t)]}catch{return[E.dirname(t)]}}function __codexLinuxAugmentWorkerOpenTargets(e){if(process.platform!==`linux`)return e;const t=t=>e.set(t.id,t);t({id:`fileManager`,label:`File Manager`,icon:`apps/file-explorer.png`,kind:`fileManager`,detect:()=>__codexLinuxWorkerFindOpenTarget(``,[`/usr/bin/xdg-open`,`/usr/local/bin/xdg-open`],[`xdg-open`]),args:__codexLinuxWorkerFileManagerArgs});t({id:`vscode`,label:`VS Code`,icon:`apps/vscode.png`,kind:`editor`,detect:()=>__codexLinuxWorkerFindOpenTarget(`CODEX_VSCODE_PATH`,[`/usr/bin/code`,`/usr/local/bin/code`,`/usr/share/code/bin/code`,`/opt/visual-studio-code/bin/code`,`/usr/bin/codium`,`/usr/local/bin/codium`,`/usr/share/codium/bin/codium`,`/opt/visual-studio-codium/bin/codium`,`/snap/bin/code`,`/snap/bin/codium`,`${process.env.HOME??""}/.local/bin/code`,`${process.env.HOME??""}/.local/bin/codium`,`${process.env.HOME??""}/.local/share/flatpak/exports/bin/com.visualstudio.code`,`${process.env.HOME??""}/.local/share/flatpak/exports/bin/com.vscodium.codium`,`/var/lib/flatpak/exports/bin/com.visualstudio.code`,`/var/lib/flatpak/exports/bin/com.vscodium.codium`],[`code`,`codium`]),args:__codexLinuxWorkerGotoArgs,supportsSsh:!0});t({id:`vscodeInsiders`,label:`VS Code Insiders`,icon:`apps/vscode-insiders.png`,kind:`editor`,detect:()=>__codexLinuxWorkerFindOpenTarget(`CODEX_VSCODE_INSIDERS_PATH`,[`/usr/bin/code-insiders`,`/usr/local/bin/code-insiders`,`/snap/bin/code-insiders`,`${process.env.HOME??""}/.local/bin/code-insiders`,`${process.env.HOME??""}/.local/share/flatpak/exports/bin/com.visualstudio.code-insiders`,`/var/lib/flatpak/exports/bin/com.visualstudio.code-insiders`],[`code-insiders`,`codium-insiders`]),args:__codexLinuxWorkerGotoArgs,supportsSsh:!0});t({id:`cursor`,label:`Cursor`,icon:`apps/cursor.png`,kind:`editor`,detect:()=>__codexLinuxWorkerFindOpenTarget(`CODEX_CURSOR_PATH`,[`/usr/bin/cursor`,`/usr/local/bin/cursor`,`/opt/Cursor/cursor`,`/opt/cursor/cursor`,`/snap/bin/cursor`,`${process.env.HOME??""}/.local/bin/cursor`,`${process.env.HOME??""}/Applications/Cursor.AppImage`,`${process.env.HOME??""}/Applications/cursor.appimage`],[`cursor`]),args:__codexLinuxWorkerGotoArgs,supportsSsh:!0});t({id:`windsurf`,label:`Windsurf`,icon:`apps/windsurf.png`,kind:`editor`,detect:()=>__codexLinuxWorkerFindOpenTarget(`CODEX_WINDSURF_PATH`,[`/usr/bin/windsurf`,`/usr/local/bin/windsurf`,`/opt/Windsurf/windsurf`,`/opt/windsurf/windsurf`,`/snap/bin/windsurf`,`${process.env.HOME??""}/.local/bin/windsurf`,`${process.env.HOME??""}/Applications/Windsurf.AppImage`,`${process.env.HOME??""}/Applications/windsurf.appimage`],[`windsurf`]),args:__codexLinuxWorkerGotoArgs,supportsSsh:!0});t({id:`antigravity`,label:`Antigravity`,icon:`apps/antigravity.png`,kind:`editor`,detect:()=>__codexLinuxWorkerFindOpenTarget(`CODEX_ANTIGRAVITY_PATH`,[`/usr/bin/antigravity`,`/usr/local/bin/antigravity`,`/snap/bin/antigravity`,`${process.env.HOME??""}/.local/bin/antigravity`],[`antigravity`]),args:__codexLinuxWorkerGotoArgs,supportsSsh:!0});t({id:`zed`,label:`Zed`,icon:`apps/zed.png`,kind:`editor`,detect:()=>__codexLinuxWorkerFindOpenTarget(`CODEX_ZED_PATH`,[`/usr/bin/zeditor`,`/usr/local/bin/zeditor`,`/usr/bin/zed`,`/usr/local/bin/zed`,`/snap/bin/zed`,`${process.env.HOME??""}/.local/bin/zeditor`,`${process.env.HOME??""}/.local/bin/zed`],[`zeditor`,`zed`]),args:__codexLinuxWorkerColonArgs,supportsSsh:!0});t({id:`sublimeText`,label:`Sublime Text`,icon:`apps/sublime-text.png`,kind:`editor`,detect:()=>__codexLinuxWorkerFindOpenTarget(`CODEX_SUBLIME_TEXT_PATH`,[`/opt/sublime_text/sublime_text`,`/usr/bin/subl`,`/usr/bin/sublime_text`,`/usr/local/bin/subl`,`/usr/local/bin/sublime_text`,`${process.env.HOME??""}/.local/bin/subl`,`${process.env.HOME??""}/.local/bin/sublime_text`],[`subl`,`sublime_text`]),args:__codexLinuxWorkerColonArgs,supportsSsh:!0});for(const[n,r,i,a,o]of[[`androidStudio`,`Android Studio`,`apps/android-studio.png`,`studio`,[`studio64`,`studio`]],[`intellij`,`IntelliJ IDEA`,`apps/intellij.png`,`idea`,[`idea64`,`idea`]],[`rider`,`Rider`,`apps/rider.png`,`rider`,[`rider64`,`rider`]],[`goland`,`GoLand`,`apps/goland.png`,`goland`,[`goland`]],[`rustrover`,`RustRover`,`apps/rustrover.png`,`rustrover`,[`rustrover`]],[`pycharm`,`PyCharm`,`apps/pycharm.png`,`pycharm`,[`pycharm64`,`pycharm`]],[`webstorm`,`WebStorm`,`apps/webstorm.svg`,`webstorm`,[`webstorm64`,`webstorm`]],[`phpstorm`,`PhpStorm`,`apps/phpstorm.png`,`phpstorm`,[`phpstorm64`,`phpstorm`]]])t({id:n,label:r,icon:i,kind:`editor`,detect:()=>__codexLinuxWorkerJetBrainsDetect(n,a,o),args:__codexLinuxWorkerJetBrainsArgs,supportsSsh:!0});return e}';
+    return `${helper}var ${mapVar}=new Map(${mapExpr});process.platform===\`linux\`&&__codexLinuxAugmentWorkerOpenTargets(${mapVar});`;
+  });
+}
+
+if (source !== original) {
+  vm.createScript(source, { filename: path });
+  fs.writeFileSync(path, source);
+  console.log(`[codex-linux] Linux worker open-target patch applied (${path}).`);
+}
+NODE
+}
+
+patch_worker_js_linux_open_target() {
+  local worker_js="$APP_ASAR_DIR/.vite/build/worker.js"
+  if [ ! -f "$worker_js" ]; then
+    warn "No worker bundle found; skipping Linux open-target worker patch"
+    return 0
+  fi
+
+  log "Patching app worker for Linux open-target detection"
+  patch_worker_js_linux_open_target_bundle "$worker_js"
+}
+
 patch_background_terminal_stop() {
   local webview_index web_bundle_rel web_bundle
 
@@ -2180,6 +2221,36 @@ if [ -z "${CODEX_VSCODE_INSIDERS_PATH:-}" ]; then
   done
 fi
 
+patch_worker_js_linux_open_target_bundle() {
+  local worker_js="$1"
+  [ -f "$worker_js" ] || return 0
+
+  node - <<'NODE' "$worker_js"
+const fs = require("node:fs");
+const vm = require("node:vm");
+
+const path = process.argv[2];
+if (!path) process.exit(0);
+
+let source = fs.readFileSync(path, "utf8");
+const original = source;
+
+if (!source.includes("function __codexLinuxAugmentWorkerOpenTargets(")) {
+  const mapRe = /var ([A-Za-z_$][\w$]*)=new Map\((\[[^\]]+\]\.flatMap\(e=>\{let t=e\.platforms\[process\.platform\];return t==null\?\[\]:\[\[e\.id,\{id:e\.id,\.\.\.t\}\]\]\}\))\);/;
+  source = source.replace(mapRe, (full, mapVar, mapExpr) => {
+    const helper = 'function __codexLinuxWorkerWhich(e){for(const t of e??[]){if(!t)continue;try{const e=C.spawnSync(`which`,[t],{encoding:`utf8`,timeout:1e3}),n=e.stdout?.trim();if(e.status===0&&n&&w.existsSync(n))return n}catch{}}return null}function __codexLinuxWorkerFindOpenTarget(e,t,n){const r=typeof e===`string`&&e.length>0?process.env[e]?.trim()??``:``;if(r&&w.existsSync(r))return r;for(const e of t??[])if(e&&w.existsSync(e))return e;return __codexLinuxWorkerWhich(n??[])}function __codexLinuxWorkerGotoArgs(e,t){return t?[`--goto`,`${e}:${t.line}:${t.column}`]:[e]}function __codexLinuxWorkerColonArgs(e,t){return t?[`${e}:${t.line}:${t.column}`]:[e]}function __codexLinuxWorkerJetBrainsArgs(e,t){return t?[`--line`,t.line.toString(),`--column`,t.column.toString(),e]:[e]}function __codexLinuxWorkerJetBrainsDetect(e,t,n){const r=Array.from(new Set([...(n??[]),t].filter(Boolean).map(e=>e.replace(/64\\.exe$/i,``).replace(/\\.exe$/i,``))));const i=process.env.HOME??``,a=r.flatMap(e=>[`${i}/.local/share/JetBrains/Toolbox/scripts/${e}`,`${i}/.local/bin/${e}`,`${i}/bin/${e}`,`/usr/local/bin/${e}`,`/usr/bin/${e}`,`/opt/${e}/bin/${e}`,`/opt/${e}/bin/${e}.sh`]);return __codexLinuxWorkerFindOpenTarget(``,a,r)}function __codexLinuxWorkerNearestExistingPath(e){let t=e;for(;;){if(w.existsSync(t))return t;let n=E.dirname(t);if(n===t)return e;t=n}}function __codexLinuxWorkerFileManagerArgs(e){const t=__codexLinuxWorkerNearestExistingPath(e);try{return[w.existsSync(t)&&w.statSync(t).isDirectory()?t:E.dirname(t)]}catch{return[E.dirname(t)]}}function __codexLinuxAugmentWorkerOpenTargets(e){if(process.platform!==`linux`)return e;const t=t=>e.set(t.id,t);t({id:`fileManager`,label:`File Manager`,icon:`apps/file-explorer.png`,kind:`fileManager`,detect:()=>__codexLinuxWorkerFindOpenTarget(``,[`/usr/bin/xdg-open`,`/usr/local/bin/xdg-open`],[`xdg-open`]),args:__codexLinuxWorkerFileManagerArgs});t({id:`vscode`,label:`VS Code`,icon:`apps/vscode.png`,kind:`editor`,detect:()=>__codexLinuxWorkerFindOpenTarget(`CODEX_VSCODE_PATH`,[`/usr/bin/code`,`/usr/local/bin/code`,`/usr/share/code/bin/code`,`/opt/visual-studio-code/bin/code`,`/usr/bin/codium`,`/usr/local/bin/codium`,`/usr/share/codium/bin/codium`,`/opt/visual-studio-codium/bin/codium`,`/snap/bin/code`,`/snap/bin/codium`,`${process.env.HOME??""}/.local/bin/code`,`${process.env.HOME??""}/.local/bin/codium`,`${process.env.HOME??""}/.local/share/flatpak/exports/bin/com.visualstudio.code`,`${process.env.HOME??""}/.local/share/flatpak/exports/bin/com.vscodium.codium`,`/var/lib/flatpak/exports/bin/com.visualstudio.code`,`/var/lib/flatpak/exports/bin/com.vscodium.codium`],[`code`,`codium`]),args:__codexLinuxWorkerGotoArgs,supportsSsh:!0});t({id:`vscodeInsiders`,label:`VS Code Insiders`,icon:`apps/vscode-insiders.png`,kind:`editor`,detect:()=>__codexLinuxWorkerFindOpenTarget(`CODEX_VSCODE_INSIDERS_PATH`,[`/usr/bin/code-insiders`,`/usr/local/bin/code-insiders`,`/snap/bin/code-insiders`,`${process.env.HOME??""}/.local/bin/code-insiders`,`${process.env.HOME??""}/.local/share/flatpak/exports/bin/com.visualstudio.code-insiders`,`/var/lib/flatpak/exports/bin/com.visualstudio.code-insiders`],[`code-insiders`,`codium-insiders`]),args:__codexLinuxWorkerGotoArgs,supportsSsh:!0});t({id:`cursor`,label:`Cursor`,icon:`apps/cursor.png`,kind:`editor`,detect:()=>__codexLinuxWorkerFindOpenTarget(`CODEX_CURSOR_PATH`,[`/usr/bin/cursor`,`/usr/local/bin/cursor`,`/opt/Cursor/cursor`,`/opt/cursor/cursor`,`/snap/bin/cursor`,`${process.env.HOME??""}/.local/bin/cursor`,`${process.env.HOME??""}/Applications/Cursor.AppImage`,`${process.env.HOME??""}/Applications/cursor.appimage`],[`cursor`]),args:__codexLinuxWorkerGotoArgs,supportsSsh:!0});t({id:`windsurf`,label:`Windsurf`,icon:`apps/windsurf.png`,kind:`editor`,detect:()=>__codexLinuxWorkerFindOpenTarget(`CODEX_WINDSURF_PATH`,[`/usr/bin/windsurf`,`/usr/local/bin/windsurf`,`/opt/Windsurf/windsurf`,`/opt/windsurf/windsurf`,`/snap/bin/windsurf`,`${process.env.HOME??""}/.local/bin/windsurf`,`${process.env.HOME??""}/Applications/Windsurf.AppImage`,`${process.env.HOME??""}/Applications/windsurf.appimage`],[`windsurf`]),args:__codexLinuxWorkerGotoArgs,supportsSsh:!0});t({id:`antigravity`,label:`Antigravity`,icon:`apps/antigravity.png`,kind:`editor`,detect:()=>__codexLinuxWorkerFindOpenTarget(`CODEX_ANTIGRAVITY_PATH`,[`/usr/bin/antigravity`,`/usr/local/bin/antigravity`,`/snap/bin/antigravity`,`${process.env.HOME??""}/.local/bin/antigravity`],[`antigravity`]),args:__codexLinuxWorkerGotoArgs,supportsSsh:!0});t({id:`zed`,label:`Zed`,icon:`apps/zed.png`,kind:`editor`,detect:()=>__codexLinuxWorkerFindOpenTarget(`CODEX_ZED_PATH`,[`/usr/bin/zeditor`,`/usr/local/bin/zeditor`,`/usr/bin/zed`,`/usr/local/bin/zed`,`/snap/bin/zed`,`${process.env.HOME??""}/.local/bin/zeditor`,`${process.env.HOME??""}/.local/bin/zed`],[`zeditor`,`zed`]),args:__codexLinuxWorkerColonArgs,supportsSsh:!0});t({id:`sublimeText`,label:`Sublime Text`,icon:`apps/sublime-text.png`,kind:`editor`,detect:()=>__codexLinuxWorkerFindOpenTarget(`CODEX_SUBLIME_TEXT_PATH`,[`/opt/sublime_text/sublime_text`,`/usr/bin/subl`,`/usr/bin/sublime_text`,`/usr/local/bin/subl`,`/usr/local/bin/sublime_text`,`${process.env.HOME??""}/.local/bin/subl`,`${process.env.HOME??""}/.local/bin/sublime_text`],[`subl`,`sublime_text`]),args:__codexLinuxWorkerColonArgs,supportsSsh:!0});for(const[n,r,i,a,o]of[[`androidStudio`,`Android Studio`,`apps/android-studio.png`,`studio`,[`studio64`,`studio`]],[`intellij`,`IntelliJ IDEA`,`apps/intellij.png`,`idea`,[`idea64`,`idea`]],[`rider`,`Rider`,`apps/rider.png`,`rider`,[`rider64`,`rider`]],[`goland`,`GoLand`,`apps/goland.png`,`goland`,[`goland`]],[`rustrover`,`RustRover`,`apps/rustrover.png`,`rustrover`,[`rustrover`]],[`pycharm`,`PyCharm`,`apps/pycharm.png`,`pycharm`,[`pycharm64`,`pycharm`]],[`webstorm`,`WebStorm`,`apps/webstorm.svg`,`webstorm`,[`webstorm64`,`webstorm`]],[`phpstorm`,`PhpStorm`,`apps/phpstorm.png`,`phpstorm`,[`phpstorm64`,`phpstorm`]]])t({id:n,label:r,icon:i,kind:`editor`,detect:()=>__codexLinuxWorkerJetBrainsDetect(n,a,o),args:__codexLinuxWorkerJetBrainsArgs,supportsSsh:!0});return e}';
+    return `${helper}var ${mapVar}=new Map(${mapExpr});process.platform===\`linux\`&&__codexLinuxAugmentWorkerOpenTargets(${mapVar});`;
+  });
+}
+
+if (source !== original) {
+  vm.createScript(source, { filename: path });
+  fs.writeFileSync(path, source);
+  console.error(`[codex-linux] Auto-heal: patched Linux worker open targets (${path}).`);
+}
+NODE
+}
+
 auto_heal_open_targets() {
   [ "${CODEX_PATCH_AUTO_HEAL:-1}" = "1" ] || return 0
 
@@ -2653,6 +2724,15 @@ NODE
   done
 }
 
+auto_heal_worker_open_targets() {
+  [ "${CODEX_PATCH_AUTO_HEAL:-1}" = "1" ] || return 0
+
+  local worker_js="$APP_DIR/.vite/build/worker.js"
+  [ -f "$worker_js" ] || return 0
+
+  patch_worker_js_linux_open_target_bundle "$worker_js"
+}
+
 # Reapply the docked sidebar paint-containment patch after app updates replace
 # the webview bundles.
 auto_heal_pinned_sidebar_container() {
@@ -2757,6 +2837,10 @@ NODE
 patch_failure=0
 
 if ! auto_heal_open_targets; then
+  patch_failure=1
+fi
+
+if ! auto_heal_worker_open_targets; then
   patch_failure=1
 fi
 
@@ -2909,6 +2993,7 @@ main() {
   find_and_extract_asar
   restore_user_state_from_latest_backup
   patch_main_js_linux_open_target
+  patch_worker_js_linux_open_target
   patch_plan_mode_indicator
   patch_goal_slash_command
   patch_sidebar_active_threads
